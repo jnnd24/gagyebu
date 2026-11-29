@@ -296,7 +296,7 @@
 
     // 저장 완료 메시지 + 되돌리기 버튼 (UNDO_SECONDS초 동안)
     function showSavedWithUndo(saved) {
-      showMsg(saved.month + '/' + saved.day + ' ' + won(saved.amount) + '원 ' + saved.content + ' 저장됨', 'ok');
+      showMsg(saved.month + '/' + saved.day + ' ' + won(saved.amount) + '원 ' + saved.content + ' 저장됨 (' + saved.row + '행)', 'ok');
       clearTimeout(msgTimer);
 
       let left = APP.undoSeconds;
