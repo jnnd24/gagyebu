@@ -2,7 +2,11 @@
 <html lang="ko">
 <head>
   <!--
-    가계부 입력 - GitHub Pages 화면 (v2.1.0). 저장은 Apps Script(doPost)가 처리
+    가계부 입력 - GitHub Pages 화면 (v2.2.0). 저장은 Apps Script(doPost)가 처리
+    v2.2.0 변경
+    - 낙관적 저장: 저장 누르면 '저장 중...' 없이 바로 "저장됨 + 되돌리기", 실제 저장은 뒤에서 (saveFast)
+    - 응답 전에 되돌리기 → 예약했다가 응답 오면 바로 지움 / 실패하면 빨간 메시지 + 보관함
+    - 앱을 닫아 결과를 못 받은 저장 → 다음에 열 때 보관함에 '확인 필요'로 표시
     v2.1.0 변경
     - 한 줄 배치(A'): 금액 입력칸 + 금액 버튼 한 줄, 결제수단·내용·비고는 ✏️ + 버튼 한 줄
     - ✏️ 누르면 직접 입력칸이 열리고 바로 키보드가 올라옴
@@ -308,6 +312,7 @@
     const OLD_LAST_PAY_KEY = 'gagyebu_last_pay';  // v1.3.0 이하에서 쓰던 결제수단 기억
     const QUEUE_KEY = P + 'gagyebu_queue';
     const UI_KEY = P + 'gagyebu_ui';              // ⚙️ 화면 설정 값
+    const INFLIGHT_KEY = P + 'gagyebu_inflight';  // 보내는 중인 저장 (v2.2.0)
     const SAVE_TIMEOUT_MS = 20000; // 이 시간 안에 응답이 없으면 신호 문제로 보고 보관
     const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -322,6 +327,7 @@
     const $ = (id) => document.getElementById(id);
     const won = (n) => Number(n || 0).toLocaleString('ko-KR');
     let saving = false;
+    let lastSaveAt = 0;     // 마지막 저장 누른 시각 (연타 방지용)
     let msgTimer = null;
     let undoTimer = null;
     let loadedMonth = '';   // 요약을 불러온 달 (YYYY-MM)
@@ -386,39 +392,59 @@
     function hideMsg() { $('msg').className = 'msg'; }
 
     /**
-     * 저장 완료 메시지 + 되돌리기 버튼
-     * - undoFadeAfter초부터 점점 흐려지다가 undoSeconds초에 사라짐 (숫자 표시 없음)
+     * 저장 버튼을 누르는 즉시 "저장됨 + 되돌리기"를 보여줌 (낙관적 저장, v2.2.0)
+     * - 실제 저장은 뒤에서 진행. 서버 응답이 오면 몇 행에 들어갔는지 덧붙임
+     * - undoFadeAfter초부터 점점 흐려지다가 undoSeconds초에 사라짐
      */
-    function showSavedWithUndo(saved) {
-      showMsg(saved.month + '/' + saved.day + ' ' + won(saved.amount) + '원 ' + saved.content + ' 저장됨 (' + saved.row + '행)', 'ok');
+    function showOptimistic(item) {
+      const p = item.data.date.split('-').map(Number);
+      showMsg(p[1] + '/' + p[2] + ' ' + won(item.data.amount) + '원 ' + item.data.content + ' 저장됨', 'ok');
       clearTimeout(msgTimer);
+      item.msgSpan = $('msg').querySelector('span');
 
       const b = btn('undo', '되돌리기');
-      b.addEventListener('click', () => undo(saved, b));
+      b.addEventListener('click', () => undoItem(item, b));
       $('msg').appendChild(b);
 
       undoTimer = setTimeout(() => $('msg').classList.add('fading'), APP.undoFadeAfter * 1000);
       msgTimer = setTimeout(hideMsg, APP.undoSeconds * 1000);
     }
 
-    // 되돌리기: 시트에서 지우고, 입력칸에 다시 채워서 바로 고쳐 저장할 수 있게 함
-    function undo(saved, b) {
+    // 되돌린 내용을 입력칸에 다시 채움 (바로 고쳐서 다시 저장할 수 있게)
+    function refill(data) {
+      $('amount').value = won(data.amount);
+      renderField('pay', String(data.pay).replace(/^'/, ''));
+      renderField('content', String(data.content).replace(/^'/, ''));
+      renderField('note', String(data.note || '').replace(/^'/, ''));
+      if (data.date && data.date !== $('date').value) { $('date').value = data.date; updateDateText(); }
+      fitOneLine();
+    }
+
+    /**
+     * 되돌리기 (v2.2.0)
+     * - 저장이 이미 끝났으면: 시트에서 지움
+     * - 아직 저장 중이면: '되돌리기 예약' → 응답이 오는 즉시 지움
+     * - 저장이 실패해서 보관함에 들어갔으면: 보관함에서 뺌
+     */
+    function undoItem(item, b) {
       clearTimeout(undoTimer);
       clearTimeout(msgTimer);
       $('msg').classList.remove('fading');
       b.disabled = true;
       b.textContent = '되돌리는 중...';
-      api('undo', saved)
+      refill(item.data);
+      if (item.state === 'saved') serverUndo(item);
+      else if (item.state === 'failed') { dequeue(item.id); showMsg('저장을 취소했어요. 고쳐서 다시 저장하세요.', 'ok'); }
+      else item.undoRequested = true; // 저장 응답이 오면 sendOptimistic에서 처리
+    }
+
+    function serverUndo(item) {
+      api('undo', item.saved)
         .then((r) => {
-          $('amount').value = won(saved.amount);
-          renderField('pay', saved.pay.replace(/^'/, ''));
-          renderField('content', saved.content.replace(/^'/, ''));
-          renderField('note', saved.note.replace(/^'/, ''));
-          fitOneLine();
           showMsg('되돌렸어요. 고쳐서 다시 저장하세요.', 'ok');
-          renderSummary(r.summary);
+          if (r && r.summary) renderSummary(r.summary);
         })
-        .catch((err) => showMsg('되돌리기 실패: ' + errText(err), 'err'));
+        .catch((err) => showMsg('되돌리기 실패: ' + errText(err) + ' (시트를 확인해 주세요)', 'err'));
     }
 
     // ===== 입력칸 + 버튼 =====
@@ -801,7 +827,9 @@
       const ul = el('ul');
       q.forEach((it) => {
         const d = it.data;
-        ul.appendChild(el('li', '', d.date.slice(5).replace('-', '/') + ' ' + won(d.amount) + '원 ' + d.content + ' · ' + d.pay));
+        // check: 앱을 닫는 사이 결과를 못 받은 내역 (이미 저장됐을 수도 있음)
+        const tag = it.check ? ' · ⚠ 저장됐는지 확인 필요' : (it.reason ? ' · ' + it.reason : '');
+        ul.appendChild(el('li', '', d.date.slice(5).replace('-', '/') + ' ' + won(d.amount) + '원 ' + d.content + ' · ' + d.pay + tag));
       });
       card.appendChild(ul);
 
@@ -824,12 +852,12 @@
       let sent = 0;
       try {
         for (const item of getQueue()) {
-          const r = await sendItem(item);
+          await sendItem(item);
           dequeue(item.id);
-          renderSummary(r.summary);
           sent += 1;
         }
         showMsg('보관된 내역 ' + sent + '건 저장 완료', 'ok');
+        loadSummary();
       } catch (err) {
         showMsg((sent ? sent + '건 저장 후 ' : '') + '다시 보내기 실패: ' + (err && err.message ? err.message : '신호를 확인해 주세요.'), 'err');
       } finally {
@@ -837,12 +865,29 @@
       }
     }
 
-    // ===== 저장 =====
+    // ===== 저장 (낙관적 저장, v2.2.0) =====
+
+    // 보내는 중인 저장 목록: 보내기 전에 폰에 적어 두고, 결과를 받으면 지움
+    // → 앱을 닫아서 결과를 못 받으면 다음에 열 때 보관함에 '확인 필요'로 보여줌
+    function getInflight() { try { return JSON.parse(storeGet(INFLIGHT_KEY) || '[]'); } catch (e) { return []; } }
+    function setInflight(list) { storeSet(INFLIGHT_KEY, JSON.stringify(list)); }
+    function addInflight(item) { const l = getInflight(); l.push({ id: item.id, data: item.data }); setInflight(l); }
+    function removeInflight(id) { setInflight(getInflight().filter((it) => it.id !== id)); }
+
+    // 앱을 열 때: 지난번에 결과를 못 받은 저장을 보관함으로 옮김
+    function recoverInflight() {
+      const left = getInflight();
+      if (!left.length) return;
+      const q = getQueue();
+      left.forEach((it) => { if (!q.some((x) => x.id === it.id)) q.push({ id: it.id, data: it.data, check: true }); });
+      storeSet(QUEUE_KEY, JSON.stringify(q));
+      setInflight([]);
+    }
 
     /**
-     * 서버로 1건 전송
+     * 서버로 1건 전송 (빠른 저장: 요약 없이 저장만)
      * - SAVE_TIMEOUT_MS 안에 응답이 없으면 신호 문제로 보고 실패 처리
-     * - 단, 늦게라도 성공 응답이 오면 보관함에서 빼고 완료 표시 (중복 방지)
+     * - 단, 늦게라도 성공 응답이 오면 lateSuccess에서 정리 (중복 방지)
      */
     function sendItem(item) {
       return new Promise((resolve, reject) => {
@@ -853,15 +898,10 @@
           reject({ network: true, message: '응답이 없어요.' });
         }, SAVE_TIMEOUT_MS);
 
-        api('save', item.data)
+        api('saveFast', item.data)
           .then((r) => {
             clearTimeout(timer);
-            if (settled) { // 시간 초과 후 늦게 도착한 성공
-              dequeue(item.id);
-              showSavedWithUndo(r.saved);
-              renderSummary(r.summary);
-              return;
-            }
+            if (settled) { lateSuccess(item, r); return; } // 시간 초과 후 늦게 도착한 성공
             settled = true;
             resolve(r);
           })
@@ -872,6 +912,45 @@
             reject(err);
           });
       });
+    }
+
+    // 시간 초과로 보관함에 넣은 뒤 늦게 저장 성공 → 보관함에서 빼고 알림 (되돌리기를 눌렀었다면 바로 지움)
+    function lateSuccess(item, r) {
+      dequeue(item.id);
+      removeInflight(item.id);
+      item.state = 'saved';
+      item.saved = r.saved;
+      if (item.undoRequested) { serverUndo(item); return; }
+      showMsg('늦게 저장됐어요 (' + r.saved.row + '행)', 'ok');
+      loadSummary();
+    }
+
+    /**
+     * 뒤에서 실제 저장
+     * - 성공: 몇 행인지 메시지에 덧붙이고, 실적·최근 내역은 따로 새로 불러옴
+     * - 성공했는데 그사이 되돌리기를 눌렀으면: 바로 시트에서 지움
+     * - 실패: 빨간 메시지 + 보관함에 넣음 (되돌리기를 눌렀었다면 그냥 취소)
+     */
+    function sendOptimistic(item) {
+      item.state = 'sending';
+      addInflight(item);
+      sendItem(item)
+        .then((r) => {
+          removeInflight(item.id);
+          item.state = 'saved';
+          item.saved = r.saved;
+          if (item.undoRequested) { serverUndo(item); return; }
+          if (item.msgSpan && item.msgSpan.isConnected) item.msgSpan.textContent += ' (' + r.saved.row + '행)';
+          loadSummary();
+        })
+        .catch((err) => {
+          removeInflight(item.id);
+          item.state = 'failed';
+          if (item.undoRequested) { showMsg('저장 전에 취소했어요. 고쳐서 다시 저장하세요.', 'ok'); return; }
+          const reason = isNetworkError(err) ? '신호 약함' : errText(err);
+          enqueue({ id: item.id, data: item.data, reason: reason });
+          showMsg('저장 실패 (' + reason + '). 보관함에 넣었어요. 위에서 다시 보내기를 눌러 주세요.', 'err');
+        });
     }
 
     function setSaving(on) {
@@ -887,8 +966,6 @@
     }
 
     $('save').addEventListener('click', () => {
-      if (saving) return;
-
       const data = {
         date: $('date').value,
         amount: $('amount').value.replace(/[^\d]/g, ''),
@@ -897,38 +974,30 @@
         note: $('note').value.trim(),
       };
 
+      // 저장 직후 1.5초 안에 금액 없이 또 누르면(연타) 조용히 무시 → '저장됨 + 되돌리기'가 가려지지 않게
+      if (!data.amount && Date.now() - lastSaveAt < 1500) return;
+
       // 화면에서 먼저 확인 (서버에서도 다시 확인함)
       if (!data.date) return showMsg('날짜를 선택해 주세요.', 'err');
       if (!data.amount || Number(data.amount) <= 0) return showMsg('금액을 입력해 주세요.', 'err');
       if (!data.pay) return showMsg('결제수단을 입력해 주세요.', 'err');
       if (!data.content) return showMsg('내용을 입력해 주세요.', 'err');
 
-      const item = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), data: data };
+      const item = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), data: data, state: 'new' };
+
+      // 입력칸은 바로 정리 (금액이 비워져서 같은 내역을 두 번 누르는 실수도 막힘)
+      resetForm(data);
+      lastSaveAt = Date.now();
 
       // 오프라인이면 바로 보관
       if (navigator.onLine === false) {
-        enqueue(item);
-        resetForm(data);
+        enqueue({ id: item.id, data: data });
         return showMsg('인터넷 연결이 없어 폰에 보관했어요. 연결되면 위에서 다시 보내기를 눌러 주세요.', 'err');
       }
 
-      setSaving(true);
-      sendItem(item)
-        .then((r) => {
-          resetForm(data);
-          showSavedWithUndo(r.saved);
-          renderSummary(r.summary);
-        })
-        .catch((err) => {
-          if (isNetworkError(err)) {
-            enqueue(item);
-            resetForm(data);
-            showMsg('신호가 약해 저장하지 못했어요. 폰에 보관했으니 위에서 다시 보내기를 눌러 주세요.', 'err');
-          } else {
-            showMsg('저장 실패: ' + errText(err), 'err');
-          }
-        })
-        .finally(() => setSaving(false));
+      // '저장 중...' 없이 바로 "저장됨 + 되돌리기" → 실제 저장은 뒤에서
+      showOptimistic(item);
+      sendOptimistic(item);
     });
 
     // ===== ⚙️ 화면 설정 (v2.1.0) =====
@@ -1023,6 +1092,7 @@
     applyParams(); // 주소에 값이 있으면 덮어씀 (단축어 연동용)
     window.addEventListener('resize', fitOneLine);
     window.addEventListener('load', fitOneLine); // 글꼴 로딩 후 폭이 바뀔 수 있어서 한 번 더
+    recoverInflight(); // 지난번에 결과를 못 받은 저장 → 보관함 '확인 필요'
     renderQueue();
     if (!APP.key) {
       // 비밀키가 없으면 저장 불가 안내
