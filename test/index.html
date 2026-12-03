@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <!--
+    가계부 입력 - GitHub Pages 화면 (v2.1.0). 저장은 Apps Script(doPost)가 처리
+    v2.1.0 변경
+    - 한 줄 배치(A'): 금액 입력칸 + 금액 버튼 한 줄, 결제수단·내용·비고는 ✏️ + 버튼 한 줄
+    - ✏️ 누르면 직접 입력칸이 열리고 바로 키보드가 올라옴
+    - 메모 카드(비고 아래): 추가·수정·삭제(7초 되돌리기), 5개까지 보이고 더 보기
+    - ⚙️ 화면 설정: 전체 크기·입력칸 높이·버튼 높이·카드 간격 (폰마다 저장)
+    - 주소에 /test/ 가 있으면 TEST 서버·TEST 전용 저장값 사용
+  -->
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <title>가계부</title>
+  <!-- 홈 화면에 추가하면 주소창 없는 전체 화면 앱으로 열림 -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="가계부">
+  <meta name="theme-color" content="#f5f6f8">
+  <link rel="apple-touch-icon" href="/gagyebu/icon-180.png">
+  <link rel="icon" href="/gagyebu/icon-192.png">
+  <link rel="manifest" href="/gagyebu/manifest.webmanifest">
+  <style>
+    :root {
+      --bg: #f5f6f8; --card: #ffffff; --text: #1d1d1f; --sub: #6e6e73;
+      --line: #e3e4e8; --accent: #2f6fed; --accent-weak: #e8efff;
+      --ok-bg: #e6f6ec; --ok: #1f7a45; --err-bg: #fdecea; --err: #c5221f;
+      --warn-bg: #fff6e0; --warn: #8a5a00; --track: #eceef2;
+      /* ⚙️ 화면 설정으로 바뀌는 값 */
+      --zoom: 1; --input-h: 40px; --chip-h: 34px; --gap: 8px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    }
+    .wrap { max-width: 480px; margin: 0 auto; padding: 12px 14px 130px; zoom: var(--zoom); }
+
+    /* 상단: 제목 + ⚙️ + 날짜 */
+    .top { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 10px; }
+    h1 { font-size: 19px; margin: 0; }
+    .test-badge { font-size: 11px; color: #fff; background: #e8590c; border-radius: 6px; padding: 2px 6px; margin-left: 6px; vertical-align: middle; }
+    .top-actions { display: flex; gap: 6px; }
+    .pill {
+      position: relative; display: inline-flex; align-items: center; gap: 5px;
+      font-size: 14px; color: var(--sub); background: var(--card);
+      border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px;
+    }
+    button.pill { font-family: inherit; }
+    .date-btn.not-today { color: var(--accent); background: var(--accent-weak); border-color: var(--accent); font-weight: 600; }
+    /* 실제 date 입력칸은 투명하게 덮어서, 누르면 폰 달력이 열리게 함 */
+    .date-btn input {
+      position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0;
+      opacity: 0; border: 0; padding: 0; font-size: 16px;
+    }
+
+    .card { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-bottom: var(--gap); }
+    .card-title { display: flex; justify-content: space-between; align-items: baseline; }
+    label, .label { display: block; font-size: 12px; color: var(--sub); margin-bottom: 5px; }
+
+    /* iOS에서 16px 미만이면 입력 시 화면이 확대되므로 16px 이상 유지 */
+    input {
+      width: 100%; font-size: 16px; padding: 0 10px; height: var(--input-h);
+      border: 1px solid var(--line); border-radius: 9px;
+      background: #fff; color: var(--text); -webkit-appearance: none; appearance: none;
+    }
+    input:focus { outline: none; border-color: var(--accent); }
+
+    /* 지출액: 입력칸 + 금액 버튼 한 줄 */
+    .amount-row { display: flex; align-items: center; gap: 6px; }
+    .amount-row input { flex: none; width: 112px; font-size: 20px; font-weight: 700; text-align: right; }
+
+    /* 버튼 묶음: 한 줄 고정, 넘칠 때만 폭을 나눠 가짐(fit) */
+    .chips { display: flex; flex-wrap: nowrap; gap: 5px; overflow: hidden; flex: 1; min-width: 0; }
+    .chip {
+      flex: none; display: inline-flex; align-items: center; justify-content: center;
+      height: var(--chip-h); padding: 0 11px; border: 1px solid var(--line); background: #fff; color: var(--text);
+      border-radius: 999px; font-size: 14px; white-space: nowrap; font-family: inherit;
+    }
+    .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .chip.clear { color: var(--sub); }
+    .chips.fit .chip { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+    /* ✏️ 직접 입력 버튼: 폭 고정 */
+    .chip.pen, .chips.fit .chip.pen { flex: none; width: var(--chip-h); padding: 0; font-size: 14px; }
+    /* 일회성 버튼: 지난번 직접 입력한 값 */
+    .chip.temp { border-style: dashed; border-color: #b8bcc6; }
+    .chip.temp.on { border-color: #fff; }
+    /* ✏️ 누르면 열리는 직접 입력칸 */
+    .direct { display: none; margin-top: 6px; }
+    .direct.open { display: block; }
+
+    /* 메모 */
+    .memo-add { display: flex; gap: 6px; margin-bottom: 4px; }
+    .memo-add input { height: calc(var(--input-h) - 4px); font-size: 16px; }
+    .memo-add button {
+      flex: none; width: 40px; height: calc(var(--input-h) - 4px); border: 0; border-radius: 9px;
+      background: var(--accent); color: #fff; font-size: 20px; font-family: inherit;
+    }
+    .memo-add button:disabled { opacity: .5; }
+    ul.memo { list-style: none; margin: 0; padding: 0; }
+    ul.memo li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
+    ul.memo li:first-child { border-top: 0; }
+    .circle { flex: none; width: 22px; height: 22px; border: 2px solid #b8bcc6; border-radius: 50%; background: #fff; padding: 0; }
+    .memo-text { flex: 1; min-width: 0; word-break: break-all; }
+    ul.memo li.done .memo-text { text-decoration: line-through; color: var(--sub); }
+    ul.memo li.done .circle { background: var(--accent); border-color: var(--accent); }
+    ul.memo li.busy { opacity: .5; }
+    ul.memo li input { height: 34px; }
+    .memo-undo {
+      flex: none; font-size: 12px; color: var(--accent); background: #fff;
+      border: 1px solid var(--accent); border-radius: 6px; padding: 3px 7px; font-family: inherit;
+    }
+    .memo-more { display: block; width: 100%; border: 0; background: none; color: var(--accent); font-size: 13px; padding: 6px 0 0; font-family: inherit; }
+
+    /* 보관된 내역 (저장 실패) */
+    .queue { background: var(--warn-bg); color: var(--warn); }
+    .queue ul { margin: 6px 0 10px; padding-left: 18px; font-size: 14px; }
+    .queue .btns { display: flex; gap: 8px; }
+    .queue button {
+      flex: 1; font-size: 15px; padding: 10px; border-radius: 10px;
+      border: 1px solid var(--warn); background: #fff; color: var(--warn);
+    }
+    .queue button.primary { background: var(--warn); color: #fff; }
+
+    /* 카드 실적 막대 */
+    .meter { margin-top: 10px; }
+    .meter:first-of-type { margin-top: 0; }
+    .meter-head { display: flex; justify-content: space-between; font-size: 14px; }
+    .meter-head b { font-weight: 600; }
+    .meter-num { color: var(--sub); }
+    .meter-num.done { color: var(--ok); font-weight: 600; }
+    .track { position: relative; height: 8px; background: var(--track); border-radius: 99px; margin-top: 6px; overflow: hidden; }
+    .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; }
+    .fill { height: 100%; background: var(--accent); border-radius: 99px; transition: width .4s; }
+    .fill.done { background: var(--ok); }
+    .meter-sub { font-size: 12px; color: var(--sub); margin-top: 4px; }
+    .meter-sub.warn { color: var(--err); }
+
+    /* 최근 내역 */
+    .recent { list-style: none; margin: 0; padding: 0; }
+    .recent li { display: flex; justify-content: space-between; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+    .recent li:first-child { border-top: 0; padding-top: 0; }
+    .recent .main { font-size: 15px; }
+    .recent .sub { font-size: 12px; color: var(--sub); margin-top: 2px; }
+    .recent .amt { font-size: 15px; font-weight: 600; white-space: nowrap; margin-left: 8px; }
+    .muted { font-size: 14px; color: var(--sub); }
+
+    /* 하단 고정 저장 바 */
+    .bar {
+      position: fixed; left: 0; right: 0; bottom: 0;
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+      background: rgba(245, 246, 248, 0.96);
+    }
+    .msg {
+      display: none; max-width: 480px; margin: 0 auto 8px;
+      font-size: 15px; padding: 10px 12px; border-radius: 10px;
+      align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .msg.ok { display: flex; background: var(--ok-bg); color: var(--ok); }
+    .msg.err { display: flex; background: var(--err-bg); color: var(--err); }
+    .msg .undo {
+      flex: none; font-size: 14px; font-weight: 600; padding: 8px 10px; border-radius: 8px;
+      border: 1px solid var(--ok); background: #fff; color: var(--ok);
+    }
+    .save {
+      display: block; width: 100%; max-width: 480px; margin: 0 auto;
+      font-size: 18px; font-weight: 700; height: 52px;
+      border: 0; border-radius: 12px; background: var(--accent); color: #fff; font-family: inherit;
+    }
+    .save:disabled { opacity: 0.5; }
+
+    /* ⚙️ 화면 설정 패널 */
+    .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.25); display: none; z-index: 10; }
+    .sheet-bg.open { display: block; }
+    .sheet {
+      position: absolute; left: 0; right: 0; bottom: 0; max-width: 480px; margin: 0 auto;
+      background: var(--card); border-radius: 16px 16px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom));
+    }
+    .sheet h2 { font-size: 17px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+    .sheet h2 button { border: 0; background: none; font-size: 22px; color: var(--sub); }
+    .set-row { margin: 10px 0; }
+    .set-row .set-head { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; }
+    .set-row .set-head span { color: var(--accent); font-weight: 600; }
+    .set-row input[type=range] { width: 100%; height: auto; padding: 0; border: 0; -webkit-appearance: auto; appearance: auto; }
+    .sheet .reset { width: 100%; height: 44px; margin-top: 6px; border: 1px solid var(--line); background: #fff; border-radius: 10px; font-size: 15px; font-family: inherit; color: var(--text); }
+    .sheet .hint { font-size: 12px; color: var(--sub); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <h1>가계부 입력<span class="test-badge" id="testBadge" hidden>TEST</span></h1>
+      <div class="top-actions">
+        <button class="pill" id="settingsBtn" type="button" aria-label="화면 설정">⚙️</button>
+        <label class="pill date-btn" id="dateBtn">
+          <span>📅</span><span id="dateText"></span>
+          <input type="date" id="date" aria-label="날짜">
+        </label>
+      </div>
+    </div>
+
+    <!-- 저장 실패로 폰에 보관된 내역 -->
+    <div class="card queue" id="queueCard" hidden></div>
+
+    <div class="card">
+      <label for="amount">지출액</label>
+      <div class="amount-row">
+        <input id="amount" inputmode="numeric" placeholder="0" autocomplete="off">
+        <div class="chips" id="amountChips"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <label>결제수단</label>
+      <div class="chips" id="payChips"></div>
+      <div class="direct" id="payDirect"><input id="pay" placeholder="결제수단 직접 입력" autocomplete="off"></div>
+    </div>
+
+    <div class="card">
+      <label>내용</label>
+      <div class="chips" id="contentChips"></div>
+      <div class="direct" id="contentDirect"><input id="content" placeholder="내용 직접 입력" autocomplete="off"></div>
+    </div>
+
+    <div class="card">
+      <label>비고 (구매처, 선택)</label>
+      <div class="chips" id="noteChips"></div>
+      <div class="direct" id="noteDirect"><input id="note" placeholder="비고 직접 입력" autocomplete="off"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <div class="label" id="memoTitle">메모</div>
+        <div class="label" id="memoTab"></div>
+      </div>
+      <div class="memo-add">
+        <input id="memoNew" placeholder="새 메모" autocomplete="off" enterkeyhint="done">
+        <button type="button" id="memoAddBtn" aria-label="메모 추가">＋</button>
+      </div>
+      <div id="memoList"><div class="muted">불러오는 중...</div></div>
+    </div>
+
+    <div class="card">
+      <div class="label">카드 실적</div>
+      <div id="cards"><div class="muted">불러오는 중...</div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <div class="label">최근 내역</div>
+        <div class="label" id="recentTab"></div>
+      </div>
+      <div id="recent"><div class="muted">불러오는 중...</div></div>
+    </div>
+  </div>
+
+  <div class="bar">
+    <div class="msg" id="msg"></div>
+    <button class="save" id="save" type="button">저장</button>
+  </div>
+
+  <!-- ⚙️ 화면 설정 -->
+  <div class="sheet-bg" id="settingsBg">
+    <div class="sheet" id="settingsSheet">
+      <h2>화면 설정 <button type="button" id="settingsClose" aria-label="닫기">✕</button></h2>
+      <div id="settingsRows"></div>
+      <button type="button" class="reset" id="settingsReset">기본값으로 되돌리기</button>
+      <div class="hint">이 폰에만 저장돼요. 마음에 드는 값을 알려주시면 기본값으로 바꿔 드려요.</div>
+    </div>
+  </div>
+
+  <script>
+    // ===== 설정 (버튼 목록 등은 여기서 수정 → GitHub에 올리면 반영) =====
+    // 주소에 /test/ 가 있으면 TEST 서버와 TEST 전용 저장값을 씀
+    const IS_TEST = location.pathname.indexOf('/test/') !== -1;
+    const APP = {
+      // Apps Script 웹앱 주소 (저장·요약 서버)
+      apiUrl: IS_TEST
+        ? 'https://script.google.com/macros/s/AKfycbwKC3_SixLaMGkXmfVqiHm_eEDSGEZbbXIQywzgPzWb5urydLI1Q0sDAYsT4Ntkbhnd/exec'
+        : 'https://script.google.com/macros/s/AKfycbzvdsM4s7x9mOvFuJOJpDtiixvYifUtGJq_ZhnSmhKmGdXSaokDcI67mz_tSw-HeHTa/exec',
+      payMethods: ['생카', '주카', '통장', '성찬결제', '지윤결제'],
+      contentPresets: ['장', '외식', '주유'],
+      notePresets: ['네이버', '쿠팡', '더드림'],
+      amountButtons: [100, 1000, 5000, 10000],
+      undoSeconds: 7,
+      memoShow: 5, // 메모를 이 개수까지 보여주고 나머지는 '더 보기'
+      key: '',
+    };
+
+    // 폰 저장값 이름 (TEST는 앞에 test_ 를 붙여 실제 앱과 섞이지 않게)
+    const P = IS_TEST ? 'test_' : '';
+    const KEY_STORE = P + 'gagyebu_key';
+    const LAST_KEY = P + 'gagyebu_last';          // 마지막 입력값 {pay, content, note}
+    const OLD_LAST_PAY_KEY = 'gagyebu_last_pay';  // v1.3.0 이하에서 쓰던 결제수단 기억
+    const QUEUE_KEY = P + 'gagyebu_queue';
+    const UI_KEY = P + 'gagyebu_ui';              // ⚙️ 화면 설정 값
+    const SAVE_TIMEOUT_MS = 20000; // 이 시간 안에 응답이 없으면 신호 문제로 보고 보관
+    const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+
+    // 비밀키: 주소의 ?key= 값을 폰에 기억, 없으면 기억된 값 사용
+    const params = new URLSearchParams(location.search);
+    APP.key = params.get('key') || '';
+    try {
+      if (APP.key) localStorage.setItem(KEY_STORE, APP.key);
+      else APP.key = localStorage.getItem(KEY_STORE) || '';
+    } catch (e) {}
+
+    const $ = (id) => document.getElementById(id);
+    const won = (n) => Number(n || 0).toLocaleString('ko-KR');
+    let saving = false;
+    let msgTimer = null;
+    let undoTimer = null;
+    let loadedMonth = '';   // 요약을 불러온 달 (YYYY-MM)
+
+    // ===== 공통 도구 =====
+
+    // 화면 요소 만들기 (시트 값은 textContent로만 넣어서 안전하게)
+    function el(tag, cls, text) {
+      const e = document.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      return e;
+    }
+    function btn(cls, text) { const b = el('button', cls, text); b.type = 'button'; return b; }
+
+    // 오늘 날짜를 YYYY-MM-DD로 (폰 시간 기준)
+    function todayStr() {
+      const d = new Date();
+      const p = (n) => String(n).padStart(2, '0');
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+    }
+
+    // localStorage는 환경에 따라 막힐 수 있어서 try/catch로 감쌈
+    function storeGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+    function storeSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+    /**
+     * 서버(Apps Script doPost) 호출
+     * - text/plain으로 보내야 브라우저 사전검사 없이 구글 서버로 바로 전송됨
+     * - 서버가 보낸 오류('탭 없음' 등)는 err.server = true 로 표시
+     */
+    async function api(action, data) {
+      const res = await fetch(APP.apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: action, key: APP.key, data: data || {} }),
+      });
+      const j = await res.json();
+      if (!j.ok) { const e = new Error(j.error || '서버 오류'); e.server = true; throw e; }
+      return j.result;
+    }
+
+    // 신호 문제로 인한 실패인지 (서버가 보낸 '탭 없음' 같은 오류는 보관하지 않음)
+    function isNetworkError(err) {
+      if (!err) return false;
+      if (err.server) return false;
+      return true; // fetch 실패(Load failed / Failed to fetch), 응답 깨짐, 시간 초과
+    }
+    const errText = (err) => (err && err.message ? err.message : String(err));
+
+    // ===== 메시지 / 되돌리기 =====
+
+    function showMsg(text, type) {
+      const box = $('msg');
+      clearTimeout(msgTimer);
+      clearInterval(undoTimer);
+      box.innerHTML = '';
+      box.appendChild(el('span', '', text));
+      box.className = 'msg ' + type;
+      if (type === 'ok') msgTimer = setTimeout(hideMsg, 4000);
+    }
+    function hideMsg() { $('msg').className = 'msg'; }
+
+    // 저장 완료 메시지 + 되돌리기 버튼 (undoSeconds초 동안)
+    function showSavedWithUndo(saved) {
+      showMsg(saved.month + '/' + saved.day + ' ' + won(saved.amount) + '원 ' + saved.content + ' 저장됨 (' + saved.row + '행)', 'ok');
+      clearTimeout(msgTimer);
+
+      let left = APP.undoSeconds;
+      const b = btn('undo', '되돌리기 ' + left);
+      b.addEventListener('click', () => undo(saved, b));
+      $('msg').appendChild(b);
+
+      undoTimer = setInterval(() => {
+        left -= 1;
+        if (left <= 0) {
+          clearInterval(undoTimer);
+          b.remove();
+          msgTimer = setTimeout(hideMsg, 1500);
+        } else {
+          b.textContent = '되돌리기 ' + left;
+        }
+      }, 1000);
+    }
+
+    // 되돌리기: 시트에서 지우고, 입력칸에 다시 채워서 바로 고쳐 저장할 수 있게 함
+    function undo(saved, b) {
+      clearInterval(undoTimer);
+      b.disabled = true;
+      b.textContent = '되돌리는 중...';
+      api('undo', saved)
+        .then((r) => {
+          $('amount').value = won(saved.amount);
+          renderField('pay', saved.pay.replace(/^'/, ''));
+          renderField('content', saved.content.replace(/^'/, ''));
+          renderField('note', saved.note.replace(/^'/, ''));
+          fitOneLine();
+          showMsg('되돌렸어요. 고쳐서 다시 저장하세요.', 'ok');
+          renderSummary(r.summary);
+        })
+        .catch((err) => showMsg('되돌리기 실패: ' + errText(err), 'err'));
+    }
+
+    // ===== 입력칸 + 버튼 =====
+
+    // 선택된 버튼 표시 갱신 (✏️ 버튼은 제외)
+    function markChips(container, value) {
+      container.querySelectorAll('.chip:not(.pen)').forEach((b) => {
+        b.classList.toggle('on', b.dataset.value === value);
+      });
+    }
+
+    // 버튼 묶음이 한 줄을 넘치는지 재서, 넘칠 때만 폭을 나눠 가짐(fit)
+    function fitOneLine() {
+      document.querySelectorAll('.chips').forEach((box) => {
+        box.classList.remove('fit');
+        if (box.scrollWidth > box.clientWidth + 1) box.classList.add('fit');
+      });
+    }
+
+    // 결제수단·내용·비고: 입력칸 id → 버튼 묶음 id, 직접 입력 영역 id, 기본 버튼 목록
+    const FIELDS = {
+      pay: { chips: 'payChips', direct: 'payDirect', presets: APP.payMethods },
+      content: { chips: 'contentChips', direct: 'contentDirect', presets: APP.contentPresets },
+      note: { chips: 'noteChips', direct: 'noteDirect', presets: APP.notePresets },
+    };
+
+    // 직접 입력칸 열기/닫기
+    function setDirect(name, open) {
+      const f = FIELDS[name];
+      $(f.direct).classList.toggle('open', open);
+      const pen = $(f.chips).querySelector('.chip.pen');
+      if (pen) pen.classList.toggle('on', open);
+    }
+
+    /**
+     * 버튼 묶음 그리기 + 값 선택
+     * - 맨 앞 ✏️: 누르면 직접 입력칸이 열리고 바로 키보드가 올라옴 (다시 누르면 닫힘)
+     * - 기본 버튼 + (value가 기본 버튼에 없으면) 그 값으로 일회성 버튼(점선)을 맨 끝에 추가
+     * - 눌린 버튼을 다시 누르면 선택 해제
+     */
+    function renderField(name, value) {
+      const f = FIELDS[name];
+      const input = $(name);
+      const box = $(f.chips);
+      box.replaceChildren();
+
+      const pen = btn('chip pen', '✏️');
+      pen.setAttribute('aria-label', '직접 입력');
+      pen.addEventListener('click', () => {
+        const open = !$(f.direct).classList.contains('open');
+        setDirect(name, open);
+        if (open) {
+          // 같은 터치 동작 안에서 focus해야 아이폰에서 키보드가 바로 올라옴
+          input.focus();
+          input.select();
+        }
+      });
+      box.appendChild(pen);
+
+      const items = f.presets.slice();
+      const temp = value && items.indexOf(value) === -1 ? value : '';
+      if (temp) items.push(temp);
+      items.forEach((text) => {
+        const b = btn('chip' + (text === temp ? ' temp' : ''), text);
+        b.dataset.value = text;
+        b.addEventListener('click', () => {
+          const off = b.classList.contains('on');
+          input.value = off ? '' : text;
+          markChips(box, input.value);
+          setDirect(name, false);
+        });
+        box.appendChild(b);
+      });
+      input.value = value || '';
+      markChips(box, input.value);
+      setDirect(name, false);
+    }
+
+    // ===== 마지막 입력값 =====
+
+    function getLast() {
+      let last = {};
+      try { last = JSON.parse(storeGet(LAST_KEY) || '{}') || {}; } catch (e) {}
+      if (!IS_TEST && !('pay' in last) && storeGet(OLD_LAST_PAY_KEY)) last.pay = storeGet(OLD_LAST_PAY_KEY); // 이전 버전 기억 이어받기
+      return last;
+    }
+    function saveLast(data) {
+      storeSet(LAST_KEY, JSON.stringify({ pay: data.pay, content: data.content, note: data.note }));
+    }
+
+    // 마지막 입력값으로 결제수단·내용·비고를 채우고, 금액은 비움
+    function applyLast() {
+      const last = getLast();
+      $('amount').value = '';
+      // 기록이 아예 없으면 맨 앞 버튼이 기본값. 비고를 비워서 저장한 경우('')는 그대로 빈칸
+      Object.keys(FIELDS).forEach((name) => renderField(name, (name in last ? last[name] : FIELDS[name].presets[0]) || ''));
+      fitOneLine();
+    }
+
+    // 금액 버튼 이름: 1000 → +1천, 10000 → +1만
+    function shortWon(n) {
+      if (n >= 10000 && n % 10000 === 0) return '+' + (n / 10000) + '만';
+      if (n >= 1000 && n % 1000 === 0) return '+' + (n / 1000) + '천';
+      return '+' + won(n);
+    }
+
+    // 금액 빠른 버튼
+    function renderAmountChips() {
+      const box = $('amountChips');
+      APP.amountButtons.forEach((n) => {
+        const b = btn('chip', shortWon(n));
+        b.addEventListener('click', () => {
+          const cur = Number($('amount').value.replace(/[^\d]/g, '')) || 0;
+          $('amount').value = won(cur + n);
+        });
+        box.appendChild(b);
+      });
+      const clear = btn('chip clear', '⌫');
+      clear.setAttribute('aria-label', '금액 지우기');
+      clear.addEventListener('click', () => { $('amount').value = ''; });
+      box.appendChild(clear);
+    }
+
+    // ===== 날짜 =====
+
+    // 상단 날짜 표시 갱신: 11/27(금), 오늘이 아니면 강조
+    function updateDateText() {
+      const v = $('date').value;
+      if (!v) { $('dateText').textContent = '날짜 선택'; return; }
+      const [y, m, d] = v.split('-').map(Number);
+      const w = WEEK[new Date(y, m - 1, d).getDay()];
+      $('dateText').textContent = m + '/' + d + '(' + w + ')';
+      $('dateBtn').classList.toggle('not-today', v !== todayStr());
+    }
+
+    // ===== 메모 (v2.1.0) =====
+
+    let memoState = { sheetName: '', items: [], error: '' };
+    let memoExpanded = false;
+    const memoPending = {}; // 삭제 대기 중인 메모: 글자 → {left, timer}
+    let memoEditing = null;  // 수정 중인 메모 글자
+
+    function setMemos(m) {
+      if (!m) return;
+      memoState = m;
+      if (memoEditing) return; // 수정 중이면 다시 그리지 않음 (수정이 끝날 때 반영)
+      renderMemos();
+    }
+
+    function renderMemos() {
+      const list = $('memoList');
+      const items = memoState.items || [];
+      $('memoTitle').textContent = '메모' + (items.length ? ' (' + items.length + ')' : '');
+      $('memoTab').textContent = memoState.sheetName ? memoState.sheetName + ' 탭' : '';
+      list.replaceChildren();
+      if (memoState.error) { list.appendChild(el('div', 'muted', memoState.error)); return; }
+      if (!items.length) { list.appendChild(el('div', 'muted', '메모가 없어요.')); return; }
+
+      const ul = el('ul', 'memo');
+      const shown = memoExpanded ? items : items.slice(0, APP.memoShow);
+      shown.forEach((it) => ul.appendChild(memoItem(it)));
+      list.appendChild(ul);
+
+      if (items.length > APP.memoShow) {
+        const more = btn('memo-more', memoExpanded ? '접기' : '더 보기 (' + (items.length - APP.memoShow) + ')');
+        more.addEventListener('click', () => { memoExpanded = !memoExpanded; renderMemos(); });
+        list.appendChild(more);
+      }
+    }
+
+    // 메모 한 줄: ○(해결) + 글자(누르면 수정)
+    function memoItem(it) {
+      const li = el('li');
+      const pending = memoPending[it.text];
+      if (pending) li.classList.add('done');
+
+      const circle = btn('circle');
+      circle.setAttribute('aria-label', '해결');
+      circle.addEventListener('click', () => (memoPending[it.text] ? cancelMemoDelete(it) : startMemoDelete(it)));
+      li.appendChild(circle);
+
+      if (memoEditing === it.text) {
+        // 수정 중: 입력칸
+        const input = el('input');
+        input.value = it.text;
+        input.setAttribute('enterkeyhint', 'done');
+        let finished = false;
+        const finish = (saveIt) => {
+          if (finished) return;
+          finished = true;
+          memoEditing = null;
+          const text = input.value.trim();
+          if (saveIt && text && text !== it.text) editMemo(it, text, li);
+          else renderMemos();
+        };
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+          if (e.key === 'Escape') finish(false);
+        });
+        input.addEventListener('blur', () => finish(true));
+        li.appendChild(input);
+      } else {
+        const span = el('span', 'memo-text', it.text);
+        span.addEventListener('click', () => {
+          if (memoPending[it.text]) return;
+          memoEditing = it.text;
+          renderMemos();
+          // 같은 터치 동작 안에서 바로 focus해야 아이폰에서 키보드가 올라옴
+          const inp = $('memoList').querySelector('ul.memo li input');
+          if (inp) { inp.focus(); inp.select(); }
+        });
+        li.appendChild(span);
+      }
+
+      if (pending) {
+        const u = btn('memo-undo', '되돌리기 ' + pending.left);
+        u.addEventListener('click', () => cancelMemoDelete(it));
+        pending.btn = u; // 카운트다운 숫자만 바꾸려고 기억 (목록 전체를 다시 그리지 않음)
+        li.appendChild(u);
+      }
+      return li;
+    }
+
+    // ○ 누름: 줄 긋고 undoSeconds초 뒤 삭제
+    function startMemoDelete(it) {
+      const p = { left: APP.undoSeconds, timer: null };
+      memoPending[it.text] = p;
+      p.timer = setInterval(() => {
+        p.left -= 1;
+        if (p.left <= 0) {
+          clearInterval(p.timer);
+          if (p.btn) { p.btn.textContent = '삭제 중...'; p.btn.disabled = true; }
+          deleteMemo(it);
+        } else if (p.btn) {
+          p.btn.textContent = '되돌리기 ' + p.left; // 숫자만 바꿈 (수정 중인 입력칸 보호)
+        }
+      }, 1000);
+      renderMemos();
+    }
+    function cancelMemoDelete(it) {
+      const p = memoPending[it.text];
+      if (p) clearInterval(p.timer);
+      delete memoPending[it.text];
+      renderMemos();
+    }
+
+    function deleteMemo(it) {
+      api('memoDelete', { row: it.row, old: it.text })
+        .then((r) => { delete memoPending[it.text]; setMemos(r.memos); })
+        .catch((err) => { delete memoPending[it.text]; showMsg('메모 삭제 실패: ' + errText(err), 'err'); loadSummary(); });
+    }
+
+    function editMemo(it, text, li) {
+      li.classList.add('busy');
+      api('memoEdit', { row: it.row, old: it.text, text: text })
+        .then((r) => setMemos(r.memos))
+        .catch((err) => { showMsg('메모 수정 실패: ' + errText(err), 'err'); loadSummary(); });
+    }
+
+    function addMemo() {
+      const input = $('memoNew');
+      const text = input.value.trim();
+      if (!text) return;
+      $('memoAddBtn').disabled = true;
+      api('memoAdd', { text: text })
+        .then((r) => { input.value = ''; setMemos(r.memos); })
+        .catch((err) => showMsg('메모 추가 실패: ' + errText(err), 'err'))
+        .finally(() => { $('memoAddBtn').disabled = false; });
+    }
+
+    // ===== 요약 (카드 실적 / 최근 내역 / 메모) =====
+
+    function loadSummary() {
+      const date = $('date').value || todayStr();
+      loadedMonth = date.slice(0, 7);
+      api('summary', { date: date })
+        .then(renderSummary)
+        .catch(() => {
+          $('cards').replaceChildren(el('div', 'muted', '불러오지 못했어요.'));
+          $('recent').replaceChildren(el('div', 'muted', '불러오지 못했어요.'));
+          if (!memoState.items.length) $('memoList').replaceChildren(el('div', 'muted', '불러오지 못했어요.'));
+        });
+    }
+
+    function renderSummary(s) {
+      if (!s) return;
+      $('recentTab').textContent = s.sheetName ? s.sheetName + ' 탭' : '';
+      if (s.memos) setMemos(s.memos);
+
+      // 카드 실적
+      const cards = $('cards');
+      cards.replaceChildren();
+      if (s.error) cards.appendChild(el('div', 'muted', s.error));
+      else (s.cards || []).forEach((c) => {
+        // 구간 목록: 막대 끝 = 마지막 구간, 중간 구간은 눈금으로 표시
+        const targets = (c.targets || []).filter((t) => t > 0);
+        const max = targets.length ? targets[targets.length - 1] : 0;
+        const pct = max > 0 ? Math.min(100, (c.total / max) * 100) : 0;
+        const done = max > 0 && c.total >= max;
+        const m = el('div', 'meter');
+        const head = el('div', 'meter-head');
+        head.appendChild(el('b', '', c.pay));
+        head.appendChild(el('span', 'meter-num' + (done ? ' done' : ''),
+          won(c.total) + ' / ' + won(max) + (done ? ' ✓' : '')));
+        const track = el('div', 'track');
+        const fill = el('div', 'fill' + (done ? ' done' : ''));
+        fill.style.width = pct + '%';
+        track.appendChild(fill);
+        targets.slice(0, -1).forEach((t) => {
+          const tick = el('div', 'tick');
+          tick.style.left = (t / max) * 100 + '%';
+          track.appendChild(tick);
+        });
+        m.appendChild(head);
+        m.appendChild(track);
+
+        // 구간 안내: 한 구간이면 'N원 남음', 여러 구간이면 '1구간 30만 달성 ✓ · 2구간 70만까지 N원'
+        let subText;
+        if (targets.length <= 1) {
+          subText = done ? '실적 달성' : won(max - c.total) + '원 남음';
+        } else {
+          const man = (t) => (t % 10000 === 0 ? t / 10000 + '만' : won(t));
+          const parts = [];
+          for (let i = 0; i < targets.length; i++) {
+            const t = targets[i];
+            if (c.total >= t) parts.push((i + 1) + '구간 ' + man(t) + ' 달성 ✓');
+            else { parts.push((i + 1) + '구간 ' + man(t) + '까지 ' + won(t - c.total) + '원'); break; }
+          }
+          subText = parts.join(' · ');
+        }
+        m.appendChild(el('div', 'meter-sub', subText));
+        // 실적 계산 내역: 무엇을 더하고 뺐는지
+        const detail = [];
+        (c.items || []).forEach((it) => detail.push(it.name + ' ' + won(it.amount) + ' 포함'));
+        if (c.fixed) detail.push('자동결제 ' + won(c.fixed) + ' 포함');
+        if (c.excluded) detail.push('할인 제외 ' + won(c.excluded));
+        if (detail.length) m.appendChild(el('div', 'meter-sub', detail.join(' · ')));
+        (c.warnings || []).forEach((w) => m.appendChild(el('div', 'meter-sub warn', '⚠ ' + w)));
+        cards.appendChild(m);
+      });
+
+      // 최근 내역
+      const recent = $('recent');
+      recent.replaceChildren();
+      if (s.error) recent.appendChild(el('div', 'muted', s.error));
+      else if (!s.recent || !s.recent.length) recent.appendChild(el('div', 'muted', '아직 기록이 없어요.'));
+      else {
+        const ul = el('ul', 'recent');
+        s.recent.forEach((r) => {
+          const li = el('li');
+          const left = el('div');
+          left.appendChild(el('div', 'main', (r.day ? r.day + '일 ' : '') + r.content));
+          left.appendChild(el('div', 'sub', [r.note, r.pay].filter(Boolean).join(' · ')));
+          li.appendChild(left);
+          li.appendChild(el('div', 'amt', won(r.amount) + '원'));
+          ul.appendChild(li);
+        });
+        recent.appendChild(ul);
+      }
+    }
+
+    // ===== 저장 실패 시 보관함 =====
+
+    function getQueue() { try { return JSON.parse(storeGet(QUEUE_KEY) || '[]'); } catch (e) { return []; } }
+    function setQueue(q) { storeSet(QUEUE_KEY, JSON.stringify(q)); renderQueue(); }
+    function enqueue(item) { const q = getQueue(); q.push(item); setQueue(q); }
+    function dequeue(id) { setQueue(getQueue().filter((it) => it.id !== id)); }
+
+    function renderQueue() {
+      const q = getQueue();
+      const card = $('queueCard');
+      card.replaceChildren();
+      card.hidden = q.length === 0;
+      if (!q.length) return;
+
+      card.appendChild(el('div', '', '📦 저장 못 한 내역 ' + q.length + '건 (최근 내역과 겹치지 않는지 확인하세요)'));
+      const ul = el('ul');
+      q.forEach((it) => {
+        const d = it.data;
+        ul.appendChild(el('li', '', d.date.slice(5).replace('-', '/') + ' ' + won(d.amount) + '원 ' + d.content + ' · ' + d.pay));
+      });
+      card.appendChild(ul);
+
+      const btns = el('div', 'btns');
+      const resend = btn('primary', '다시 보내기');
+      resend.addEventListener('click', resendQueue);
+      const drop = btn('', '버리기');
+      drop.addEventListener('click', () => {
+        if (confirm('보관된 내역 ' + getQueue().length + '건을 버릴까요?')) setQueue([]);
+      });
+      btns.appendChild(resend);
+      btns.appendChild(drop);
+      card.appendChild(btns);
+    }
+
+    // 보관된 내역을 하나씩 순서대로 다시 보냄 (실패하면 거기서 멈춤)
+    async function resendQueue() {
+      if (saving) return;
+      setSaving(true);
+      let sent = 0;
+      try {
+        for (const item of getQueue()) {
+          const r = await sendItem(item);
+          dequeue(item.id);
+          renderSummary(r.summary);
+          sent += 1;
+        }
+        showMsg('보관된 내역 ' + sent + '건 저장 완료', 'ok');
+      } catch (err) {
+        showMsg((sent ? sent + '건 저장 후 ' : '') + '다시 보내기 실패: ' + (err && err.message ? err.message : '신호를 확인해 주세요.'), 'err');
+      } finally {
+        setSaving(false);
+      }
+    }
+
+    // ===== 저장 =====
+
+    /**
+     * 서버로 1건 전송
+     * - SAVE_TIMEOUT_MS 안에 응답이 없으면 신호 문제로 보고 실패 처리
+     * - 단, 늦게라도 성공 응답이 오면 보관함에서 빼고 완료 표시 (중복 방지)
+     */
+    function sendItem(item) {
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          reject({ network: true, message: '응답이 없어요.' });
+        }, SAVE_TIMEOUT_MS);
+
+        api('save', item.data)
+          .then((r) => {
+            clearTimeout(timer);
+            if (settled) { // 시간 초과 후 늦게 도착한 성공
+              dequeue(item.id);
+              showSavedWithUndo(r.saved);
+              renderSummary(r.summary);
+              return;
+            }
+            settled = true;
+            resolve(r);
+          })
+          .catch((err) => {
+            clearTimeout(timer);
+            if (settled) return;
+            settled = true;
+            reject(err);
+          });
+      });
+    }
+
+    function setSaving(on) {
+      saving = on;
+      $('save').disabled = on;
+      $('save').textContent = on ? '저장 중...' : '저장';
+    }
+
+    // 저장 후 입력칸 정리: 금액만 비우고, 결제수단·내용·비고는 방금 값이 눌린 상태
+    function resetForm(data) {
+      saveLast(data);
+      applyLast();
+    }
+
+    $('save').addEventListener('click', () => {
+      if (saving) return;
+
+      const data = {
+        date: $('date').value,
+        amount: $('amount').value.replace(/[^\d]/g, ''),
+        pay: $('pay').value.trim(),
+        content: $('content').value.trim(),
+        note: $('note').value.trim(),
+      };
+
+      // 화면에서 먼저 확인 (서버에서도 다시 확인함)
+      if (!data.date) return showMsg('날짜를 선택해 주세요.', 'err');
+      if (!data.amount || Number(data.amount) <= 0) return showMsg('금액을 입력해 주세요.', 'err');
+      if (!data.pay) return showMsg('결제수단을 입력해 주세요.', 'err');
+      if (!data.content) return showMsg('내용을 입력해 주세요.', 'err');
+
+      const item = { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), data: data };
+
+      // 오프라인이면 바로 보관
+      if (navigator.onLine === false) {
+        enqueue(item);
+        resetForm(data);
+        return showMsg('인터넷 연결이 없어 폰에 보관했어요. 연결되면 위에서 다시 보내기를 눌러 주세요.', 'err');
+      }
+
+      setSaving(true);
+      sendItem(item)
+        .then((r) => {
+          resetForm(data);
+          showSavedWithUndo(r.saved);
+          renderSummary(r.summary);
+        })
+        .catch((err) => {
+          if (isNetworkError(err)) {
+            enqueue(item);
+            resetForm(data);
+            showMsg('신호가 약해 저장하지 못했어요. 폰에 보관했으니 위에서 다시 보내기를 눌러 주세요.', 'err');
+          } else {
+            showMsg('저장 실패: ' + errText(err), 'err');
+          }
+        })
+        .finally(() => setSaving(false));
+    });
+
+    // ===== ⚙️ 화면 설정 (v2.1.0) =====
+
+    const UI_DEFAULT = { zoom: 100, inputH: 40, chipH: 34, gap: 8 };
+    const UI_ROWS = [
+      { key: 'zoom', label: '전체 크기', min: 80, max: 120, step: 5, unit: '%' },
+      { key: 'inputH', label: '입력칸 높이', min: 30, max: 56, step: 2, unit: 'px' },
+      { key: 'chipH', label: '버튼 높이', min: 26, max: 48, step: 2, unit: 'px' },
+      { key: 'gap', label: '카드 간격', min: 2, max: 20, step: 1, unit: 'px' },
+    ];
+    let ui = Object.assign({}, UI_DEFAULT);
+    try { ui = Object.assign({}, UI_DEFAULT, JSON.parse(storeGet(UI_KEY) || '{}')); } catch (e) {}
+
+    function applyUi() {
+      const r = document.documentElement.style;
+      r.setProperty('--zoom', String(ui.zoom / 100));
+      r.setProperty('--input-h', ui.inputH + 'px');
+      r.setProperty('--chip-h', ui.chipH + 'px');
+      r.setProperty('--gap', ui.gap + 'px');
+      fitOneLine();
+    }
+
+    function renderSettings() {
+      const box = $('settingsRows');
+      box.replaceChildren();
+      UI_ROWS.forEach((row) => {
+        const wrap = el('div', 'set-row');
+        const head = el('div', 'set-head');
+        head.appendChild(el('div', '', row.label));
+        const val = el('span', '', ui[row.key] + row.unit);
+        head.appendChild(val);
+        const range = el('input');
+        range.type = 'range';
+        range.min = row.min; range.max = row.max; range.step = row.step; range.value = ui[row.key];
+        // 움직이는 즉시 화면에 반영 → 보면서 조절
+        range.addEventListener('input', () => {
+          ui[row.key] = Number(range.value);
+          val.textContent = ui[row.key] + row.unit;
+          applyUi();
+          storeSet(UI_KEY, JSON.stringify(ui));
+        });
+        wrap.appendChild(head);
+        wrap.appendChild(range);
+        box.appendChild(wrap);
+      });
+    }
+
+    $('settingsBtn').addEventListener('click', () => { renderSettings(); $('settingsBg').classList.add('open'); });
+    $('settingsClose').addEventListener('click', () => $('settingsBg').classList.remove('open'));
+    $('settingsBg').addEventListener('click', (e) => { if (e.target === $('settingsBg')) $('settingsBg').classList.remove('open'); });
+    $('settingsReset').addEventListener('click', () => {
+      ui = Object.assign({}, UI_DEFAULT);
+      storeSet(UI_KEY, JSON.stringify(ui));
+      applyUi();
+      renderSettings();
+    });
+
+    // ===== 이벤트 =====
+
+    // 날짜 버튼: 아이폰은 투명 입력칸을 누르면 달력이 뜨고, PC 크롬은 showPicker로 열어줌
+    $('date').addEventListener('click', () => {
+      try { $('date').showPicker(); } catch (e) {}
+    });
+    $('date').addEventListener('change', () => {
+      updateDateText();
+      // 다른 달로 바꾸면 그 달 요약을 다시 불러옴
+      if ($('date').value && $('date').value.slice(0, 7) !== loadedMonth) loadSummary();
+    });
+
+    // 금액 입력 시 숫자만 남기고 쉼표 표시
+    $('amount').addEventListener('input', (e) => {
+      const digits = e.target.value.replace(/[^\d]/g, '').replace(/^0+/, '');
+      e.target.value = digits ? won(digits) : '';
+    });
+
+    // 메모 추가: ＋ 버튼 또는 키보드 완료(Enter)
+    $('memoAddBtn').addEventListener('click', addMemo);
+    $('memoNew').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addMemo(); } });
+
+    // ===== 초기화 =====
+    if (IS_TEST) { $('testBadge').hidden = false; document.title = '가계부 TEST'; }
+    applyUi();
+    $('date').value = todayStr();
+    updateDateText();
+    renderAmountChips();
+    // 직접 입력 시 같은 글자의 버튼만 눌린 상태로 표시
+    Object.keys(FIELDS).forEach((name) => {
+      $(name).addEventListener('input', () => markChips($(FIELDS[name].chips), $(name).value.trim()));
+    });
+    applyLast(); // 마지막 입력값 버튼이 눌린 상태로 시작
+    applyParams(); // 주소에 값이 있으면 덮어씀 (단축어 연동용)
+    window.addEventListener('resize', fitOneLine);
+    window.addEventListener('load', fitOneLine); // 글꼴 로딩 후 폭이 바뀔 수 있어서 한 번 더
+    renderQueue();
+    if (!APP.key) {
+      // 비밀키가 없으면 저장 불가 안내
+      $('save').disabled = true;
+      showMsg('비밀키가 없어요. 주소 뒤에 ?key=비밀키 를 붙여서 한 번 열어 주세요.', 'err');
+      ['cards', 'recent', 'memoList'].forEach((id) => $(id).replaceChildren(el('div', 'muted', '비밀키 필요')));
+    } else {
+      loadSummary(); // 입력 화면은 바로 쓰고, 요약·메모는 뒤에서 불러옴
+    }
+
+    /**
+     * 주소 파라미터로 입력칸 미리 채우기
+     * 예: ?amount=12000&note=롯데리아&pay=생카&content=외식&date=2026-11-27
+     * - 버튼에 없는 값은 일회성 버튼으로 표시
+     */
+    function applyParams() {
+      const amt = (params.get('amount') || '').replace(/[^\d]/g, '').replace(/^0+/, '');
+      if (amt) $('amount').value = won(amt);
+      ['pay', 'content', 'note'].forEach((name) => {
+        const v = (params.get(name) || '').trim();
+        if (v) renderField(name, v);
+      });
+      const d = params.get('date') || '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) { $('date').value = d; updateDateText(); }
+      fitOneLine();
+    }
+  </script>
+</body>
+</html>
