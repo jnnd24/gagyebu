@@ -81,7 +81,10 @@
     }
     .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
     .chip.clear { color: var(--sub); }
+    /* 내용·비고 버튼: 1~2글자도 3글자 버튼 크기 이상으로 (3em = 글자 3개, 22px = 좌우 여백) */
+    #contentChips .chip:not(.pen), #noteChips .chip:not(.pen) { min-width: calc(3em + 22px); }
     .chips.fit .chip { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+    .chips.fit#contentChips .chip:not(.pen), .chips.fit#noteChips .chip:not(.pen) { min-width: 0; }
     /* ✏️ 직접 입력 버튼: 폭 고정 */
     .chip.pen, .chips.fit .chip.pen { flex: none; width: var(--chip-h); padding: 0; font-size: 14px; }
     /* 일회성 버튼: 지난번 직접 입력한 값 */
@@ -91,18 +94,22 @@
     .direct { display: none; margin-top: 6px; }
     .direct.open { display: block; }
 
-    /* 메모 */
-    .memo-add { display: flex; gap: 6px; margin-bottom: 4px; }
-    .memo-add input { height: calc(var(--input-h) - 4px); font-size: 16px; }
-    .memo-add button {
-      flex: none; width: 40px; height: calc(var(--input-h) - 4px); border: 0; border-radius: 9px;
-      background: var(--accent); color: #fff; font-size: 20px; font-family: inherit;
+    /* 메모: 왼쪽 목록 | 세로선 | 오른쪽 추가 */
+    .memo-split { display: grid; grid-template-columns: 1fr 1px 108px; gap: 10px; align-items: stretch; }
+    .memo-split .vline { background: var(--line); }
+    .memo-side { display: flex; flex-direction: column; gap: 6px; }
+    .memo-side input { height: calc(var(--input-h) - 4px); padding: 0 8px; }
+    .memo-side button {
+      height: calc(var(--input-h) - 4px); border: 0; border-radius: 9px;
+      background: var(--accent); color: #fff; font-size: 15px; font-family: inherit;
     }
-    .memo-add button:disabled { opacity: .5; }
+    .memo-side button:disabled { opacity: .5; }
     ul.memo { list-style: none; margin: 0; padding: 0; }
-    ul.memo li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 15px; }
+    ul.memo li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
     ul.memo li:first-child { border-top: 0; }
-    .circle { flex: none; width: 22px; height: 22px; border: 2px solid #b8bcc6; border-radius: 50%; background: #fff; padding: 0; }
+    .circle { flex: none; width: 20px; height: 20px; border: 2px solid #b8bcc6; border-radius: 50%; background: #fff; padding: 0; }
+    /* 되돌리기: 일정 시간 뒤부터 점점 흐려짐 (메모 줄, 저장 완료 메시지 공통) */
+    .fading { opacity: 0 !important; transition: opacity 2s linear; }
     .memo-text { flex: 1; min-width: 0; word-break: break-all; }
     ul.memo li.done .memo-text { text-decoration: line-through; color: var(--sub); }
     ul.memo li.done .circle { background: var(--accent); border-color: var(--accent); }
@@ -235,11 +242,14 @@
         <div class="label" id="memoTitle">메모</div>
         <div class="label" id="memoTab"></div>
       </div>
-      <div class="memo-add">
-        <input id="memoNew" placeholder="새 메모" autocomplete="off" enterkeyhint="done">
-        <button type="button" id="memoAddBtn" aria-label="메모 추가">＋</button>
+      <div class="memo-split">
+        <div id="memoList"><div class="muted">불러오는 중...</div></div>
+        <div class="vline"></div>
+        <div class="memo-side">
+          <input id="memoNew" placeholder="새 메모" autocomplete="off" enterkeyhint="done">
+          <button type="button" id="memoAddBtn">＋ 추가</button>
+        </div>
       </div>
-      <div id="memoList"><div class="muted">불러오는 중...</div></div>
     </div>
 
     <div class="card">
@@ -284,7 +294,9 @@
       contentPresets: ['장', '외식', '주유'],
       notePresets: ['네이버', '쿠팡', '더드림'],
       amountButtons: [100, 1000, 5000, 10000],
-      undoSeconds: 7,
+      undoSeconds: 5,   // 되돌리기 버튼이 떠 있는 시간(초)
+      undoFadeAfter: 3, // 이 시간(초)부터 점점 흐려짐
+
       memoShow: 5, // 메모를 이 개수까지 보여주고 나머지는 '더 보기'
       key: '',
     };
@@ -365,7 +377,7 @@
     function showMsg(text, type) {
       const box = $('msg');
       clearTimeout(msgTimer);
-      clearInterval(undoTimer);
+      clearTimeout(undoTimer);
       box.innerHTML = '';
       box.appendChild(el('span', '', text));
       box.className = 'msg ' + type;
@@ -373,31 +385,27 @@
     }
     function hideMsg() { $('msg').className = 'msg'; }
 
-    // 저장 완료 메시지 + 되돌리기 버튼 (undoSeconds초 동안)
+    /**
+     * 저장 완료 메시지 + 되돌리기 버튼
+     * - undoFadeAfter초부터 점점 흐려지다가 undoSeconds초에 사라짐 (숫자 표시 없음)
+     */
     function showSavedWithUndo(saved) {
       showMsg(saved.month + '/' + saved.day + ' ' + won(saved.amount) + '원 ' + saved.content + ' 저장됨 (' + saved.row + '행)', 'ok');
       clearTimeout(msgTimer);
 
-      let left = APP.undoSeconds;
-      const b = btn('undo', '되돌리기 ' + left);
+      const b = btn('undo', '되돌리기');
       b.addEventListener('click', () => undo(saved, b));
       $('msg').appendChild(b);
 
-      undoTimer = setInterval(() => {
-        left -= 1;
-        if (left <= 0) {
-          clearInterval(undoTimer);
-          b.remove();
-          msgTimer = setTimeout(hideMsg, 1500);
-        } else {
-          b.textContent = '되돌리기 ' + left;
-        }
-      }, 1000);
+      undoTimer = setTimeout(() => $('msg').classList.add('fading'), APP.undoFadeAfter * 1000);
+      msgTimer = setTimeout(hideMsg, APP.undoSeconds * 1000);
     }
 
     // 되돌리기: 시트에서 지우고, 입력칸에 다시 채워서 바로 고쳐 저장할 수 있게 함
     function undo(saved, b) {
-      clearInterval(undoTimer);
+      clearTimeout(undoTimer);
+      clearTimeout(msgTimer);
+      $('msg').classList.remove('fading');
       b.disabled = true;
       b.textContent = '되돌리는 중...';
       api('undo', saved)
@@ -550,7 +558,7 @@
 
     let memoState = { sheetName: '', items: [], error: '' };
     let memoExpanded = false;
-    const memoPending = {}; // 삭제 대기 중인 메모: 글자 → {left, timer}
+    const memoPending = {}; // 삭제 대기 중인 메모: 글자 → {fadeTimer, timer, fading, removed}
     let memoEditing = null;  // 수정 중인 메모 글자
 
     function setMemos(m) {
@@ -562,20 +570,21 @@
 
     function renderMemos() {
       const list = $('memoList');
-      const items = memoState.items || [];
-      $('memoTitle').textContent = '메모' + (items.length ? ' (' + items.length + ')' : '');
+      // 5초가 지나 삭제 요청을 보낸 메모는 바로 목록에서 숨김
+      const visible = (memoState.items || []).filter((it) => !(memoPending[it.text] && memoPending[it.text].removed));
+      $('memoTitle').textContent = '메모' + (visible.length ? ' (' + visible.length + ')' : '');
       $('memoTab').textContent = memoState.sheetName ? memoState.sheetName + ' 탭' : '';
       list.replaceChildren();
       if (memoState.error) { list.appendChild(el('div', 'muted', memoState.error)); return; }
-      if (!items.length) { list.appendChild(el('div', 'muted', '메모가 없어요.')); return; }
+      if (!visible.length) { list.appendChild(el('div', 'muted', '메모가 없어요.')); return; }
 
       const ul = el('ul', 'memo');
-      const shown = memoExpanded ? items : items.slice(0, APP.memoShow);
+      const shown = memoExpanded ? visible : visible.slice(0, APP.memoShow);
       shown.forEach((it) => ul.appendChild(memoItem(it)));
       list.appendChild(ul);
 
-      if (items.length > APP.memoShow) {
-        const more = btn('memo-more', memoExpanded ? '접기' : '더 보기 (' + (items.length - APP.memoShow) + ')');
+      if (visible.length > APP.memoShow) {
+        const more = btn('memo-more', memoExpanded ? '접기' : '더 보기 (' + (visible.length - APP.memoShow) + ')');
         more.addEventListener('click', () => { memoExpanded = !memoExpanded; renderMemos(); });
         list.appendChild(more);
       }
@@ -626,33 +635,35 @@
       }
 
       if (pending) {
-        const u = btn('memo-undo', '되돌리기 ' + pending.left);
+        const u = btn('memo-undo', '되돌리기');
         u.addEventListener('click', () => cancelMemoDelete(it));
-        pending.btn = u; // 카운트다운 숫자만 바꾸려고 기억 (목록 전체를 다시 그리지 않음)
         li.appendChild(u);
+        pending.li = li; // 흐려지게 할 줄 기억
+        if (pending.fading) requestAnimationFrame(() => li.classList.add('fading'));
       }
       return li;
     }
 
-    // ○ 누름: 줄 긋고 undoSeconds초 뒤 삭제
+    /**
+     * ○ 누름: 줄 긋기 → undoFadeAfter초부터 줄이 점점 흐려짐 → undoSeconds초에 사라지면서 삭제
+     */
     function startMemoDelete(it) {
-      const p = { left: APP.undoSeconds, timer: null };
+      const p = { fadeTimer: null, timer: null, fading: false, removed: false, li: null };
       memoPending[it.text] = p;
-      p.timer = setInterval(() => {
-        p.left -= 1;
-        if (p.left <= 0) {
-          clearInterval(p.timer);
-          if (p.btn) { p.btn.textContent = '삭제 중...'; p.btn.disabled = true; }
-          deleteMemo(it);
-        } else if (p.btn) {
-          p.btn.textContent = '되돌리기 ' + p.left; // 숫자만 바꿈 (수정 중인 입력칸 보호)
-        }
-      }, 1000);
+      p.fadeTimer = setTimeout(() => {
+        p.fading = true;
+        if (p.li) p.li.classList.add('fading');
+      }, APP.undoFadeAfter * 1000);
+      p.timer = setTimeout(() => {
+        p.removed = true;
+        renderMemos(); // 목록에서 바로 숨기고
+        deleteMemo(it); // 시트에서 삭제
+      }, APP.undoSeconds * 1000);
       renderMemos();
     }
     function cancelMemoDelete(it) {
       const p = memoPending[it.text];
-      if (p) clearInterval(p.timer);
+      if (p) { clearTimeout(p.fadeTimer); clearTimeout(p.timer); }
       delete memoPending[it.text];
       renderMemos();
     }
