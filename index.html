@@ -1,7 +1,15 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-  <!-- 가계부 입력 - GitHub Pages 화면 (v2.0.0). 저장은 Apps Script(doPost)가 처리 -->
+  <!--
+    가계부 입력 - GitHub Pages 화면 (v2.1.0). 저장은 Apps Script(doPost)가 처리
+    v2.1.0 변경
+    - 한 줄 배치(A'): 금액 입력칸 + 금액 버튼 한 줄, 결제수단·내용·비고는 ✏️ + 버튼 한 줄
+    - ✏️ 누르면 직접 입력칸이 열리고 바로 키보드가 올라옴
+    - 메모 카드(비고 아래): 추가·수정·삭제(7초 되돌리기), 5개까지 보이고 더 보기
+    - ⚙️ 화면 설정: 전체 크기·입력칸 높이·버튼 높이·카드 간격 (폰마다 저장)
+    - 주소에 /test/ 가 있으면 TEST 서버·TEST 전용 저장값 사용
+  -->
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>가계부</title>
@@ -11,32 +19,36 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="가계부">
   <meta name="theme-color" content="#f5f6f8">
-  <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="icon" href="icon-192.png">
-  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/gagyebu/icon-180.png">
+  <link rel="icon" href="/gagyebu/icon-192.png">
+  <link rel="manifest" href="/gagyebu/manifest.webmanifest">
   <style>
     :root {
       --bg: #f5f6f8; --card: #ffffff; --text: #1d1d1f; --sub: #6e6e73;
       --line: #e3e4e8; --accent: #2f6fed; --accent-weak: #e8efff;
       --ok-bg: #e6f6ec; --ok: #1f7a45; --err-bg: #fdecea; --err: #c5221f;
       --warn-bg: #fff6e0; --warn: #8a5a00; --track: #eceef2;
+      /* ⚙️ 화면 설정으로 바뀌는 값 */
+      --zoom: 1; --input-h: 40px; --chip-h: 34px; --gap: 8px;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
       margin: 0; background: var(--bg); color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
     }
-    .wrap { max-width: 480px; margin: 0 auto; padding: 16px 16px 150px; }
+    .wrap { max-width: 480px; margin: 0 auto; padding: 12px 14px 130px; zoom: var(--zoom); }
 
-    /* 상단: 제목 + 작은 날짜 버튼 (나중에 메모 버튼을 날짜 옆에 추가할 자리) */
-    .top { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 16px; }
-    h1 { font-size: 20px; margin: 0; }
+    /* 상단: 제목 + ⚙️ + 날짜 */
+    .top { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 10px; }
+    h1 { font-size: 19px; margin: 0; }
+    .test-badge { font-size: 11px; color: #fff; background: #e8590c; border-radius: 6px; padding: 2px 6px; margin-left: 6px; vertical-align: middle; }
     .top-actions { display: flex; gap: 6px; }
-    .date-btn {
-      position: relative; display: inline-flex; align-items: center; gap: 6px;
-      font-size: 15px; color: var(--sub); background: var(--card);
-      border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px;
+    .pill {
+      position: relative; display: inline-flex; align-items: center; gap: 5px;
+      font-size: 14px; color: var(--sub); background: var(--card);
+      border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px;
     }
+    button.pill { font-family: inherit; }
     .date-btn.not-today { color: var(--accent); background: var(--accent-weak); border-color: var(--accent); font-weight: 600; }
     /* 실제 date 입력칸은 투명하게 덮어서, 누르면 폰 달력이 열리게 함 */
     .date-btn input {
@@ -44,44 +56,70 @@
       opacity: 0; border: 0; padding: 0; font-size: 16px;
     }
 
-    .card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+    .card { background: var(--card); border-radius: 12px; padding: 10px 12px; margin-bottom: var(--gap); }
     .card-title { display: flex; justify-content: space-between; align-items: baseline; }
-    label, .label { display: block; font-size: 13px; color: var(--sub); margin-bottom: 8px; }
+    label, .label { display: block; font-size: 12px; color: var(--sub); margin-bottom: 5px; }
 
-    /* iOS에서 16px 미만이면 입력 시 화면이 확대되므로 17px 이상 유지 */
+    /* iOS에서 16px 미만이면 입력 시 화면이 확대되므로 16px 이상 유지 */
     input {
-      width: 100%; font-size: 17px; padding: 12px; min-height: 48px;
-      border: 1px solid var(--line); border-radius: 10px;
+      width: 100%; font-size: 16px; padding: 0 10px; height: var(--input-h);
+      border: 1px solid var(--line); border-radius: 9px;
       background: #fff; color: var(--text); -webkit-appearance: none; appearance: none;
     }
     input:focus { outline: none; border-color: var(--accent); }
 
-    .amount { display: flex; align-items: center; gap: 8px; }
-    .amount input { font-size: 28px; font-weight: 700; text-align: right; }
-    .amount span { font-size: 20px; }
+    /* 지출액: 입력칸 + 금액 버튼 한 줄 */
+    .amount-row { display: flex; align-items: center; gap: 6px; }
+    .amount-row input { flex: none; width: 112px; font-size: 20px; font-weight: 700; text-align: right; }
 
-    /* 버튼 목록 (기본: 자동 줄바꿈) */
-    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    /* 버튼 묶음: 한 줄 고정, 넘칠 때만 폭을 나눠 가짐(fit) */
+    .chips { display: flex; flex-wrap: nowrap; gap: 5px; overflow: hidden; flex: 1; min-width: 0; }
     .chip {
-      border: 1px solid var(--line); background: #fff; color: var(--text);
-      border-radius: 999px; padding: 10px 16px; font-size: 16px; white-space: nowrap;
+      flex: none; display: inline-flex; align-items: center; justify-content: center;
+      height: var(--chip-h); padding: 0 11px; border: 1px solid var(--line); background: #fff; color: var(--text);
+      border-radius: 999px; font-size: 14px; white-space: nowrap; font-family: inherit;
     }
     .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
     .chip.clear { color: var(--sub); }
-    /* 일회성 버튼: 지난번 직접 입력한 값 (v1.4.0) */
+    /* 내용·비고 버튼: 1~2글자도 3글자 버튼 크기 이상으로 (3em = 글자 3개, 22px = 좌우 여백) */
+    #contentChips .chip:not(.pen), #noteChips .chip:not(.pen) { min-width: calc(3em + 22px); }
+    .chips.fit .chip { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+    .chips.fit#contentChips .chip:not(.pen), .chips.fit#noteChips .chip:not(.pen) { min-width: 0; }
+    /* ✏️ 직접 입력 버튼: 폭 고정 */
+    .chip.pen, .chips.fit .chip.pen { flex: none; width: var(--chip-h); padding: 0; font-size: 14px; }
+    /* 일회성 버튼: 지난번 직접 입력한 값 */
     .chip.temp { border-style: dashed; border-color: #b8bcc6; }
     .chip.temp.on { border-color: #fff; }
+    /* ✏️ 누르면 열리는 직접 입력칸 */
+    .direct { display: none; margin-top: 6px; }
+    .direct.open { display: block; }
 
-    /* 한 줄 고정: 평소엔 글자 크기만큼 (v1.2.1) */
-    .chips.one-line { flex-wrap: nowrap; overflow: hidden; }
-    .chips.one-line .chip { flex: none; }
-    /* 한 줄을 넘칠 때만 fit 클래스가 붙어서 폭을 똑같이 나눠 가짐 (fitOneLine 함수) */
-    .chips.one-line.fit { gap: 6px; }
-    .chips.one-line.fit .chip {
-      flex: 1 1 0; min-width: 0; padding: 10px 2px;
-      font-size: clamp(12px, 3.6vw, 16px);
-      overflow: hidden; text-overflow: ellipsis;
+    /* 메모: 왼쪽 목록 | 세로선 | 오른쪽 추가 */
+    .memo-split { display: grid; grid-template-columns: 1fr 1px 108px; gap: 10px; align-items: stretch; }
+    .memo-split .vline { background: var(--line); }
+    .memo-side { display: flex; flex-direction: column; gap: 6px; }
+    .memo-side input { height: calc(var(--input-h) - 4px); padding: 0 8px; }
+    .memo-side button {
+      height: calc(var(--input-h) - 4px); border: 0; border-radius: 9px;
+      background: var(--accent); color: #fff; font-size: 15px; font-family: inherit;
     }
+    .memo-side button:disabled { opacity: .5; }
+    ul.memo { list-style: none; margin: 0; padding: 0; }
+    ul.memo li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+    ul.memo li:first-child { border-top: 0; }
+    .circle { flex: none; width: 20px; height: 20px; border: 2px solid #b8bcc6; border-radius: 50%; background: #fff; padding: 0; }
+    /* 되돌리기: 일정 시간 뒤부터 점점 흐려짐 (메모 줄, 저장 완료 메시지 공통) */
+    .fading { opacity: 0 !important; transition: opacity 2s linear; }
+    .memo-text { flex: 1; min-width: 0; word-break: break-all; }
+    ul.memo li.done .memo-text { text-decoration: line-through; color: var(--sub); }
+    ul.memo li.done .circle { background: var(--accent); border-color: var(--accent); }
+    ul.memo li.busy { opacity: .5; }
+    ul.memo li input { height: 34px; }
+    .memo-undo {
+      flex: none; font-size: 12px; color: var(--accent); background: #fff;
+      border: 1px solid var(--accent); border-radius: 6px; padding: 3px 7px; font-family: inherit;
+    }
+    .memo-more { display: block; width: 100%; border: 0; background: none; color: var(--accent); font-size: 13px; padding: 6px 0 0; font-family: inherit; }
 
     /* 보관된 내역 (저장 실패) */
     .queue { background: var(--warn-bg); color: var(--warn); }
@@ -101,7 +139,6 @@
     .meter-num { color: var(--sub); }
     .meter-num.done { color: var(--ok); font-weight: 600; }
     .track { position: relative; height: 8px; background: var(--track); border-radius: 99px; margin-top: 6px; overflow: hidden; }
-    /* 구간 눈금 (예: 주카 30만 위치) */
     .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; }
     .fill { height: 100%; background: var(--accent); border-radius: 99px; transition: width .4s; }
     .fill.done { background: var(--ok); }
@@ -120,7 +157,7 @@
     /* 하단 고정 저장 바 */
     .bar {
       position: fixed; left: 0; right: 0; bottom: 0;
-      padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
       background: rgba(245, 246, 248, 0.96);
     }
     .msg {
@@ -136,18 +173,35 @@
     }
     .save {
       display: block; width: 100%; max-width: 480px; margin: 0 auto;
-      font-size: 18px; font-weight: 700; padding: 16px;
-      border: 0; border-radius: 12px; background: var(--accent); color: #fff;
+      font-size: 18px; font-weight: 700; height: 52px;
+      border: 0; border-radius: 12px; background: var(--accent); color: #fff; font-family: inherit;
     }
     .save:disabled { opacity: 0.5; }
+
+    /* ⚙️ 화면 설정 패널 */
+    .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.25); display: none; z-index: 10; }
+    .sheet-bg.open { display: block; }
+    .sheet {
+      position: absolute; left: 0; right: 0; bottom: 0; max-width: 480px; margin: 0 auto;
+      background: var(--card); border-radius: 16px 16px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom));
+    }
+    .sheet h2 { font-size: 17px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+    .sheet h2 button { border: 0; background: none; font-size: 22px; color: var(--sub); }
+    .set-row { margin: 10px 0; }
+    .set-row .set-head { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; }
+    .set-row .set-head span { color: var(--accent); font-weight: 600; }
+    .set-row input[type=range] { width: 100%; height: auto; padding: 0; border: 0; -webkit-appearance: auto; appearance: auto; }
+    .sheet .reset { width: 100%; height: 44px; margin-top: 6px; border: 1px solid var(--line); background: #fff; border-radius: 10px; font-size: 15px; font-family: inherit; color: var(--text); }
+    .sheet .hint { font-size: 12px; color: var(--sub); margin-top: 8px; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="top">
-      <h1>가계부 입력</h1>
+      <h1>가계부 입력<span class="test-badge" id="testBadge" hidden>TEST</span></h1>
       <div class="top-actions">
-        <label class="date-btn" id="dateBtn">
+        <button class="pill" id="settingsBtn" type="button" aria-label="화면 설정">⚙️</button>
+        <label class="pill date-btn" id="dateBtn">
           <span>📅</span><span id="dateText"></span>
           <input type="date" id="date" aria-label="날짜">
         </label>
@@ -159,29 +213,43 @@
 
     <div class="card">
       <label for="amount">지출액</label>
-      <div class="amount">
+      <div class="amount-row">
         <input id="amount" inputmode="numeric" placeholder="0" autocomplete="off">
-        <span>원</span>
+        <div class="chips" id="amountChips"></div>
       </div>
-      <div class="chips one-line" id="amountChips"></div>
     </div>
 
     <div class="card">
-      <label for="pay">결제수단</label>
-      <input id="pay" placeholder="직접 입력" autocomplete="off">
-      <div class="chips one-line" id="payChips"></div>
+      <label>결제수단</label>
+      <div class="chips" id="payChips"></div>
+      <div class="direct" id="payDirect"><input id="pay" placeholder="결제수단 직접 입력" autocomplete="off"></div>
     </div>
 
     <div class="card">
-      <label for="content">내용</label>
-      <input id="content" placeholder="직접 입력" autocomplete="off">
-      <div class="chips one-line" id="contentChips"></div>
+      <label>내용</label>
+      <div class="chips" id="contentChips"></div>
+      <div class="direct" id="contentDirect"><input id="content" placeholder="내용 직접 입력" autocomplete="off"></div>
     </div>
 
     <div class="card">
-      <label for="note">비고 (구매처, 선택)</label>
-      <input id="note" placeholder="직접 입력" autocomplete="off">
+      <label>비고 (구매처, 선택)</label>
       <div class="chips" id="noteChips"></div>
+      <div class="direct" id="noteDirect"><input id="note" placeholder="비고 직접 입력" autocomplete="off"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <div class="label" id="memoTitle">메모</div>
+        <div class="label" id="memoTab"></div>
+      </div>
+      <div class="memo-split">
+        <div id="memoList"><div class="muted">불러오는 중...</div></div>
+        <div class="vline"></div>
+        <div class="memo-side">
+          <input id="memoNew" placeholder="새 메모" autocomplete="off" enterkeyhint="done">
+          <button type="button" id="memoAddBtn">＋ 추가</button>
+        </div>
+      </div>
     </div>
 
     <div class="card">
@@ -203,32 +271,53 @@
     <button class="save" id="save" type="button">저장</button>
   </div>
 
+  <!-- ⚙️ 화면 설정 -->
+  <div class="sheet-bg" id="settingsBg">
+    <div class="sheet" id="settingsSheet">
+      <h2>화면 설정 <button type="button" id="settingsClose" aria-label="닫기">✕</button></h2>
+      <div id="settingsRows"></div>
+      <button type="button" class="reset" id="settingsReset">기본값으로 되돌리기</button>
+      <div class="hint">이 폰에만 저장돼요. 마음에 드는 값을 알려주시면 기본값으로 바꿔 드려요.</div>
+    </div>
+  </div>
+
   <script>
     // ===== 설정 (버튼 목록 등은 여기서 수정 → GitHub에 올리면 반영) =====
+    // 주소에 /test/ 가 있으면 TEST 서버와 TEST 전용 저장값을 씀
+    const IS_TEST = location.pathname.indexOf('/test/') !== -1;
     const APP = {
       // Apps Script 웹앱 주소 (저장·요약 서버)
-      apiUrl: 'https://script.google.com/macros/s/AKfycbzvdsM4s7x9mOvFuJOJpDtiixvYifUtGJq_ZhnSmhKmGdXSaokDcI67mz_tSw-HeHTa/exec',
+      apiUrl: IS_TEST
+        ? 'https://script.google.com/macros/s/AKfycbwKC3_SixLaMGkXmfVqiHm_eEDSGEZbbXIQywzgPzWb5urydLI1Q0sDAYsT4Ntkbhnd/exec'
+        : 'https://script.google.com/macros/s/AKfycbzvdsM4s7x9mOvFuJOJpDtiixvYifUtGJq_ZhnSmhKmGdXSaokDcI67mz_tSw-HeHTa/exec',
       payMethods: ['생카', '주카', '통장', '성찬결제', '지윤결제'],
       contentPresets: ['장', '외식', '주유'],
       notePresets: ['네이버', '쿠팡', '더드림'],
       amountButtons: [100, 1000, 5000, 10000],
-      undoSeconds: 7,
+      undoSeconds: 5,   // 되돌리기 버튼이 떠 있는 시간(초)
+      undoFadeAfter: 3, // 이 시간(초)부터 점점 흐려짐
+
+      memoShow: 5, // 메모를 이 개수까지 보여주고 나머지는 '더 보기'
       key: '',
     };
 
+    // 폰 저장값 이름 (TEST는 앞에 test_ 를 붙여 실제 앱과 섞이지 않게)
+    const P = IS_TEST ? 'test_' : '';
+    const KEY_STORE = P + 'gagyebu_key';
+    const LAST_KEY = P + 'gagyebu_last';          // 마지막 입력값 {pay, content, note}
+    const OLD_LAST_PAY_KEY = 'gagyebu_last_pay';  // v1.3.0 이하에서 쓰던 결제수단 기억
+    const QUEUE_KEY = P + 'gagyebu_queue';
+    const UI_KEY = P + 'gagyebu_ui';              // ⚙️ 화면 설정 값
+    const SAVE_TIMEOUT_MS = 20000; // 이 시간 안에 응답이 없으면 신호 문제로 보고 보관
+    const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+
     // 비밀키: 주소의 ?key= 값을 폰에 기억, 없으면 기억된 값 사용
-    const KEY_STORE = 'gagyebu_key';
     const params = new URLSearchParams(location.search);
     APP.key = params.get('key') || '';
     try {
       if (APP.key) localStorage.setItem(KEY_STORE, APP.key);
       else APP.key = localStorage.getItem(KEY_STORE) || '';
     } catch (e) {}
-    const LAST_KEY = 'gagyebu_last';          // 마지막 입력값 {pay, content, note}
-    const OLD_LAST_PAY_KEY = 'gagyebu_last_pay'; // v1.3.0 이하에서 쓰던 결제수단 기억
-    const QUEUE_KEY = 'gagyebu_queue';
-    const SAVE_TIMEOUT_MS = 20000; // 이 시간 안에 응답이 없으면 신호 문제로 보고 보관
-    const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 
     const $ = (id) => document.getElementById(id);
     const won = (n) => Number(n || 0).toLocaleString('ko-KR');
@@ -246,6 +335,7 @@
       if (text != null) e.textContent = text;
       return e;
     }
+    function btn(cls, text) { const b = el('button', cls, text); b.type = 'button'; return b; }
 
     // 오늘 날짜를 YYYY-MM-DD로 (폰 시간 기준)
     function todayStr() {
@@ -259,7 +349,7 @@
     function storeSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 
     /**
-     * 서버(Apps Script doPost) 호출 (v2.0.0)
+     * 서버(Apps Script doPost) 호출
      * - text/plain으로 보내야 브라우저 사전검사 없이 구글 서버로 바로 전송됨
      * - 서버가 보낸 오류('탭 없음' 등)는 err.server = true 로 표시
      */
@@ -280,13 +370,14 @@
       if (err.server) return false;
       return true; // fetch 실패(Load failed / Failed to fetch), 응답 깨짐, 시간 초과
     }
+    const errText = (err) => (err && err.message ? err.message : String(err));
 
     // ===== 메시지 / 되돌리기 =====
 
     function showMsg(text, type) {
       const box = $('msg');
       clearTimeout(msgTimer);
-      clearInterval(undoTimer);
+      clearTimeout(undoTimer);
       box.innerHTML = '';
       box.appendChild(el('span', '', text));
       box.className = 'msg ' + type;
@@ -294,34 +385,29 @@
     }
     function hideMsg() { $('msg').className = 'msg'; }
 
-    // 저장 완료 메시지 + 되돌리기 버튼 (UNDO_SECONDS초 동안)
+    /**
+     * 저장 완료 메시지 + 되돌리기 버튼
+     * - undoFadeAfter초부터 점점 흐려지다가 undoSeconds초에 사라짐 (숫자 표시 없음)
+     */
     function showSavedWithUndo(saved) {
       showMsg(saved.month + '/' + saved.day + ' ' + won(saved.amount) + '원 ' + saved.content + ' 저장됨 (' + saved.row + '행)', 'ok');
       clearTimeout(msgTimer);
 
-      let left = APP.undoSeconds;
-      const btn = el('button', 'undo', '되돌리기 ' + left);
-      btn.type = 'button';
-      btn.addEventListener('click', () => undo(saved, btn));
-      $('msg').appendChild(btn);
+      const b = btn('undo', '되돌리기');
+      b.addEventListener('click', () => undo(saved, b));
+      $('msg').appendChild(b);
 
-      undoTimer = setInterval(() => {
-        left -= 1;
-        if (left <= 0) {
-          clearInterval(undoTimer);
-          btn.remove();
-          msgTimer = setTimeout(hideMsg, 1500);
-        } else {
-          btn.textContent = '되돌리기 ' + left;
-        }
-      }, 1000);
+      undoTimer = setTimeout(() => $('msg').classList.add('fading'), APP.undoFadeAfter * 1000);
+      msgTimer = setTimeout(hideMsg, APP.undoSeconds * 1000);
     }
 
     // 되돌리기: 시트에서 지우고, 입력칸에 다시 채워서 바로 고쳐 저장할 수 있게 함
-    function undo(saved, btn) {
-      clearInterval(undoTimer);
-      btn.disabled = true;
-      btn.textContent = '되돌리는 중...';
+    function undo(saved, b) {
+      clearTimeout(undoTimer);
+      clearTimeout(msgTimer);
+      $('msg').classList.remove('fading');
+      b.disabled = true;
+      b.textContent = '되돌리는 중...';
       api('undo', saved)
         .then((r) => {
           $('amount').value = won(saved.amount);
@@ -332,30 +418,46 @@
           showMsg('되돌렸어요. 고쳐서 다시 저장하세요.', 'ok');
           renderSummary(r.summary);
         })
-        .catch((err) => showMsg('되돌리기 실패: ' + (err && err.message ? err.message : err), 'err'));
+        .catch((err) => showMsg('되돌리기 실패: ' + errText(err), 'err'));
     }
 
     // ===== 입력칸 + 버튼 =====
 
-    // 선택된 버튼 표시 갱신
+    // 선택된 버튼 표시 갱신 (✏️ 버튼은 제외)
     function markChips(container, value) {
-      container.querySelectorAll('.chip').forEach((b) => {
+      container.querySelectorAll('.chip:not(.pen)').forEach((b) => {
         b.classList.toggle('on', b.dataset.value === value);
       });
     }
 
-    // 결제수단·내용·비고: 입력칸 id → 버튼 묶음 id, 기본 버튼 목록
+    // 버튼 묶음이 한 줄을 넘치는지 재서, 넘칠 때만 폭을 나눠 가짐(fit)
+    function fitOneLine() {
+      document.querySelectorAll('.chips').forEach((box) => {
+        box.classList.remove('fit');
+        if (box.scrollWidth > box.clientWidth + 1) box.classList.add('fit');
+      });
+    }
+
+    // 결제수단·내용·비고: 입력칸 id → 버튼 묶음 id, 직접 입력 영역 id, 기본 버튼 목록
     const FIELDS = {
-      pay: { chips: 'payChips', presets: APP.payMethods },
-      content: { chips: 'contentChips', presets: APP.contentPresets },
-      note: { chips: 'noteChips', presets: APP.notePresets },
+      pay: { chips: 'payChips', direct: 'payDirect', presets: APP.payMethods },
+      content: { chips: 'contentChips', direct: 'contentDirect', presets: APP.contentPresets },
+      note: { chips: 'noteChips', direct: 'noteDirect', presets: APP.notePresets },
     };
 
+    // 직접 입력칸 열기/닫기
+    function setDirect(name, open) {
+      const f = FIELDS[name];
+      $(f.direct).classList.toggle('open', open);
+      const pen = $(f.chips).querySelector('.chip.pen');
+      if (pen) pen.classList.toggle('on', open);
+    }
+
     /**
-     * 버튼 묶음 그리기 + 값 선택 (v1.4.0)
-     * - 기본 버튼 + (value가 기본 버튼에 없으면) 그 값으로 일회성 버튼을 맨 끝에 추가
-     * - value를 입력칸에 채우고 해당 버튼을 눌린 상태로 표시
-     * - 눌린 버튼을 다시 누르면 선택 해제 (입력칸 비움)
+     * 버튼 묶음 그리기 + 값 선택
+     * - 맨 앞 ✏️: 누르면 직접 입력칸이 열리고 바로 키보드가 올라옴 (다시 누르면 닫힘)
+     * - 기본 버튼 + (value가 기본 버튼에 없으면) 그 값으로 일회성 버튼(점선)을 맨 끝에 추가
+     * - 눌린 버튼을 다시 누르면 선택 해제
      */
     function renderField(name, value) {
       const f = FIELDS[name];
@@ -363,22 +465,36 @@
       const box = $(f.chips);
       box.replaceChildren();
 
+      const pen = btn('chip pen', '✏️');
+      pen.setAttribute('aria-label', '직접 입력');
+      pen.addEventListener('click', () => {
+        const open = !$(f.direct).classList.contains('open');
+        setDirect(name, open);
+        if (open) {
+          // 같은 터치 동작 안에서 focus해야 아이폰에서 키보드가 바로 올라옴
+          input.focus();
+          input.select();
+        }
+      });
+      box.appendChild(pen);
+
       const items = f.presets.slice();
       const temp = value && items.indexOf(value) === -1 ? value : '';
       if (temp) items.push(temp);
-
       items.forEach((text) => {
-        const b = el('button', 'chip' + (text === temp ? ' temp' : ''), text);
-        b.type = 'button';
+        const b = btn('chip' + (text === temp ? ' temp' : ''), text);
         b.dataset.value = text;
         b.addEventListener('click', () => {
           const off = b.classList.contains('on');
           input.value = off ? '' : text;
           markChips(box, input.value);
+          setDirect(name, false);
         });
         box.appendChild(b);
       });
-      setField(name, f.chips, value || '');
+      input.value = value || '';
+      markChips(box, input.value);
+      setDirect(name, false);
     }
 
     // ===== 마지막 입력값 =====
@@ -386,7 +502,7 @@
     function getLast() {
       let last = {};
       try { last = JSON.parse(storeGet(LAST_KEY) || '{}') || {}; } catch (e) {}
-      if (!('pay' in last) && storeGet(OLD_LAST_PAY_KEY)) last.pay = storeGet(OLD_LAST_PAY_KEY); // 이전 버전 기억 이어받기
+      if (!IS_TEST && !('pay' in last) && storeGet(OLD_LAST_PAY_KEY)) last.pay = storeGet(OLD_LAST_PAY_KEY); // 이전 버전 기억 이어받기
       return last;
     }
     function saveLast(data) {
@@ -397,39 +513,31 @@
     function applyLast() {
       const last = getLast();
       $('amount').value = '';
-      // 기록이 아예 없으면(처음 사용·기억 삭제) 맨 앞 버튼이 기본값. 비고를 비워서 저장한 경우('')는 그대로 빈칸
+      // 기록이 아예 없으면 맨 앞 버튼이 기본값. 비고를 비워서 저장한 경우('')는 그대로 빈칸
       Object.keys(FIELDS).forEach((name) => renderField(name, (name in last ? last[name] : FIELDS[name].presets[0]) || ''));
       fitOneLine();
     }
 
-    // 한 줄 버튼 묶음이 화면 폭을 넘치는지 재서, 넘칠 때만 균등 분할(fit) 적용
-    function fitOneLine() {
-      document.querySelectorAll('.chips.one-line').forEach((box) => {
-        box.classList.remove('fit');
-        if (box.scrollWidth > box.clientWidth + 1) box.classList.add('fit');
-      });
-    }
-
-    // 입력칸 값 설정 + 버튼 표시 맞춤
-    function setField(inputId, chipsId, value) {
-      $(inputId).value = value;
-      markChips($(chipsId), value);
+    // 금액 버튼 이름: 1000 → +1천, 10000 → +1만
+    function shortWon(n) {
+      if (n >= 10000 && n % 10000 === 0) return '+' + (n / 10000) + '만';
+      if (n >= 1000 && n % 1000 === 0) return '+' + (n / 1000) + '천';
+      return '+' + won(n);
     }
 
     // 금액 빠른 버튼
     function renderAmountChips() {
       const box = $('amountChips');
       APP.amountButtons.forEach((n) => {
-        const b = el('button', 'chip', '+' + won(n));
-        b.type = 'button';
+        const b = btn('chip', shortWon(n));
         b.addEventListener('click', () => {
           const cur = Number($('amount').value.replace(/[^\d]/g, '')) || 0;
           $('amount').value = won(cur + n);
         });
         box.appendChild(b);
       });
-      const clear = el('button', 'chip clear', '지우기');
-      clear.type = 'button';
+      const clear = btn('chip clear', '⌫');
+      clear.setAttribute('aria-label', '금액 지우기');
       clear.addEventListener('click', () => { $('amount').value = ''; });
       box.appendChild(clear);
     }
@@ -446,7 +554,145 @@
       $('dateBtn').classList.toggle('not-today', v !== todayStr());
     }
 
-    // ===== 요약 (카드 실적 / 최근 내역 / 구매처 기억) =====
+    // ===== 메모 (v2.1.0) =====
+
+    let memoState = { sheetName: '', items: [], error: '' };
+    let memoExpanded = false;
+    const memoPending = {}; // 삭제 대기 중인 메모: 글자 → {fadeTimer, timer, fading, removed}
+    let memoEditing = null;  // 수정 중인 메모 글자
+
+    function setMemos(m) {
+      if (!m) return;
+      memoState = m;
+      if (memoEditing) return; // 수정 중이면 다시 그리지 않음 (수정이 끝날 때 반영)
+      renderMemos();
+    }
+
+    function renderMemos() {
+      const list = $('memoList');
+      // 5초가 지나 삭제 요청을 보낸 메모는 바로 목록에서 숨김
+      const visible = (memoState.items || []).filter((it) => !(memoPending[it.text] && memoPending[it.text].removed));
+      $('memoTitle').textContent = '메모' + (visible.length ? ' (' + visible.length + ')' : '');
+      $('memoTab').textContent = memoState.sheetName ? memoState.sheetName + ' 탭' : '';
+      list.replaceChildren();
+      if (memoState.error) { list.appendChild(el('div', 'muted', memoState.error)); return; }
+      if (!visible.length) { list.appendChild(el('div', 'muted', '메모가 없어요.')); return; }
+
+      const ul = el('ul', 'memo');
+      const shown = memoExpanded ? visible : visible.slice(0, APP.memoShow);
+      shown.forEach((it) => ul.appendChild(memoItem(it)));
+      list.appendChild(ul);
+
+      if (visible.length > APP.memoShow) {
+        const more = btn('memo-more', memoExpanded ? '접기' : '더 보기 (' + (visible.length - APP.memoShow) + ')');
+        more.addEventListener('click', () => { memoExpanded = !memoExpanded; renderMemos(); });
+        list.appendChild(more);
+      }
+    }
+
+    // 메모 한 줄: ○(해결) + 글자(누르면 수정)
+    function memoItem(it) {
+      const li = el('li');
+      const pending = memoPending[it.text];
+      if (pending) li.classList.add('done');
+
+      const circle = btn('circle');
+      circle.setAttribute('aria-label', '해결');
+      circle.addEventListener('click', () => (memoPending[it.text] ? cancelMemoDelete(it) : startMemoDelete(it)));
+      li.appendChild(circle);
+
+      if (memoEditing === it.text) {
+        // 수정 중: 입력칸
+        const input = el('input');
+        input.value = it.text;
+        input.setAttribute('enterkeyhint', 'done');
+        let finished = false;
+        const finish = (saveIt) => {
+          if (finished) return;
+          finished = true;
+          memoEditing = null;
+          const text = input.value.trim();
+          if (saveIt && text && text !== it.text) editMemo(it, text, li);
+          else renderMemos();
+        };
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+          if (e.key === 'Escape') finish(false);
+        });
+        input.addEventListener('blur', () => finish(true));
+        li.appendChild(input);
+      } else {
+        const span = el('span', 'memo-text', it.text);
+        span.addEventListener('click', () => {
+          if (memoPending[it.text]) return;
+          memoEditing = it.text;
+          renderMemos();
+          // 같은 터치 동작 안에서 바로 focus해야 아이폰에서 키보드가 올라옴
+          const inp = $('memoList').querySelector('ul.memo li input');
+          if (inp) { inp.focus(); inp.select(); }
+        });
+        li.appendChild(span);
+      }
+
+      if (pending) {
+        const u = btn('memo-undo', '되돌리기');
+        u.addEventListener('click', () => cancelMemoDelete(it));
+        li.appendChild(u);
+        pending.li = li; // 흐려지게 할 줄 기억
+        if (pending.fading) requestAnimationFrame(() => li.classList.add('fading'));
+      }
+      return li;
+    }
+
+    /**
+     * ○ 누름: 줄 긋기 → undoFadeAfter초부터 줄이 점점 흐려짐 → undoSeconds초에 사라지면서 삭제
+     */
+    function startMemoDelete(it) {
+      const p = { fadeTimer: null, timer: null, fading: false, removed: false, li: null };
+      memoPending[it.text] = p;
+      p.fadeTimer = setTimeout(() => {
+        p.fading = true;
+        if (p.li) p.li.classList.add('fading');
+      }, APP.undoFadeAfter * 1000);
+      p.timer = setTimeout(() => {
+        p.removed = true;
+        renderMemos(); // 목록에서 바로 숨기고
+        deleteMemo(it); // 시트에서 삭제
+      }, APP.undoSeconds * 1000);
+      renderMemos();
+    }
+    function cancelMemoDelete(it) {
+      const p = memoPending[it.text];
+      if (p) { clearTimeout(p.fadeTimer); clearTimeout(p.timer); }
+      delete memoPending[it.text];
+      renderMemos();
+    }
+
+    function deleteMemo(it) {
+      api('memoDelete', { row: it.row, old: it.text })
+        .then((r) => { delete memoPending[it.text]; setMemos(r.memos); })
+        .catch((err) => { delete memoPending[it.text]; showMsg('메모 삭제 실패: ' + errText(err), 'err'); loadSummary(); });
+    }
+
+    function editMemo(it, text, li) {
+      li.classList.add('busy');
+      api('memoEdit', { row: it.row, old: it.text, text: text })
+        .then((r) => setMemos(r.memos))
+        .catch((err) => { showMsg('메모 수정 실패: ' + errText(err), 'err'); loadSummary(); });
+    }
+
+    function addMemo() {
+      const input = $('memoNew');
+      const text = input.value.trim();
+      if (!text) return;
+      $('memoAddBtn').disabled = true;
+      api('memoAdd', { text: text })
+        .then((r) => { input.value = ''; setMemos(r.memos); })
+        .catch((err) => showMsg('메모 추가 실패: ' + errText(err), 'err'))
+        .finally(() => { $('memoAddBtn').disabled = false; });
+    }
+
+    // ===== 요약 (카드 실적 / 최근 내역 / 메모) =====
 
     function loadSummary() {
       const date = $('date').value || todayStr();
@@ -456,19 +702,21 @@
         .catch(() => {
           $('cards').replaceChildren(el('div', 'muted', '불러오지 못했어요.'));
           $('recent').replaceChildren(el('div', 'muted', '불러오지 못했어요.'));
+          if (!memoState.items.length) $('memoList').replaceChildren(el('div', 'muted', '불러오지 못했어요.'));
         });
     }
 
     function renderSummary(s) {
       if (!s) return;
       $('recentTab').textContent = s.sheetName ? s.sheetName + ' 탭' : '';
+      if (s.memos) setMemos(s.memos);
 
       // 카드 실적
       const cards = $('cards');
       cards.replaceChildren();
       if (s.error) cards.appendChild(el('div', 'muted', s.error));
       else (s.cards || []).forEach((c) => {
-        // 구간 목록 (v1.4.0): 막대 끝 = 마지막 구간, 중간 구간은 눈금으로 표시
+        // 구간 목록: 막대 끝 = 마지막 구간, 중간 구간은 눈금으로 표시
         const targets = (c.targets || []).filter((t) => t > 0);
         const max = targets.length ? targets[targets.length - 1] : 0;
         const pct = max > 0 ? Math.min(100, (c.total / max) * 100) : 0;
@@ -505,7 +753,7 @@
           subText = parts.join(' · ');
         }
         m.appendChild(el('div', 'meter-sub', subText));
-        // 실적 계산 내역: 무엇을 더하고 뺐는지 (v1.3.0)
+        // 실적 계산 내역: 무엇을 더하고 뺐는지
         const detail = [];
         (c.items || []).forEach((it) => detail.push(it.name + ' ' + won(it.amount) + ' 포함'));
         if (c.fixed) detail.push('자동결제 ' + won(c.fixed) + ' 포함');
@@ -558,11 +806,9 @@
       card.appendChild(ul);
 
       const btns = el('div', 'btns');
-      const resend = el('button', 'primary', '다시 보내기');
-      resend.type = 'button';
+      const resend = btn('primary', '다시 보내기');
       resend.addEventListener('click', resendQueue);
-      const drop = el('button', '', '버리기');
-      drop.type = 'button';
+      const drop = btn('', '버리기');
       drop.addEventListener('click', () => {
         if (confirm('보관된 내역 ' + getQueue().length + '건을 버릴까요?')) setQueue([]);
       });
@@ -634,7 +880,7 @@
       $('save').textContent = on ? '저장 중...' : '저장';
     }
 
-    // 저장 후 입력칸 정리: 금액만 비우고, 결제수단·내용·비고는 방금 값이 눌린 상태 (v1.4.0)
+    // 저장 후 입력칸 정리: 금액만 비우고, 결제수단·내용·비고는 방금 값이 눌린 상태
     function resetForm(data) {
       saveLast(data);
       applyLast();
@@ -679,10 +925,66 @@
             resetForm(data);
             showMsg('신호가 약해 저장하지 못했어요. 폰에 보관했으니 위에서 다시 보내기를 눌러 주세요.', 'err');
           } else {
-            showMsg('저장 실패: ' + (err && err.message ? err.message : err), 'err');
+            showMsg('저장 실패: ' + errText(err), 'err');
           }
         })
         .finally(() => setSaving(false));
+    });
+
+    // ===== ⚙️ 화면 설정 (v2.1.0) =====
+
+    const UI_DEFAULT = { zoom: 100, inputH: 40, chipH: 34, gap: 8 };
+    const UI_ROWS = [
+      { key: 'zoom', label: '전체 크기', min: 80, max: 120, step: 5, unit: '%' },
+      { key: 'inputH', label: '입력칸 높이', min: 30, max: 56, step: 2, unit: 'px' },
+      { key: 'chipH', label: '버튼 높이', min: 26, max: 48, step: 2, unit: 'px' },
+      { key: 'gap', label: '카드 간격', min: 2, max: 20, step: 1, unit: 'px' },
+    ];
+    let ui = Object.assign({}, UI_DEFAULT);
+    try { ui = Object.assign({}, UI_DEFAULT, JSON.parse(storeGet(UI_KEY) || '{}')); } catch (e) {}
+
+    function applyUi() {
+      const r = document.documentElement.style;
+      r.setProperty('--zoom', String(ui.zoom / 100));
+      r.setProperty('--input-h', ui.inputH + 'px');
+      r.setProperty('--chip-h', ui.chipH + 'px');
+      r.setProperty('--gap', ui.gap + 'px');
+      fitOneLine();
+    }
+
+    function renderSettings() {
+      const box = $('settingsRows');
+      box.replaceChildren();
+      UI_ROWS.forEach((row) => {
+        const wrap = el('div', 'set-row');
+        const head = el('div', 'set-head');
+        head.appendChild(el('div', '', row.label));
+        const val = el('span', '', ui[row.key] + row.unit);
+        head.appendChild(val);
+        const range = el('input');
+        range.type = 'range';
+        range.min = row.min; range.max = row.max; range.step = row.step; range.value = ui[row.key];
+        // 움직이는 즉시 화면에 반영 → 보면서 조절
+        range.addEventListener('input', () => {
+          ui[row.key] = Number(range.value);
+          val.textContent = ui[row.key] + row.unit;
+          applyUi();
+          storeSet(UI_KEY, JSON.stringify(ui));
+        });
+        wrap.appendChild(head);
+        wrap.appendChild(range);
+        box.appendChild(wrap);
+      });
+    }
+
+    $('settingsBtn').addEventListener('click', () => { renderSettings(); $('settingsBg').classList.add('open'); });
+    $('settingsClose').addEventListener('click', () => $('settingsBg').classList.remove('open'));
+    $('settingsBg').addEventListener('click', (e) => { if (e.target === $('settingsBg')) $('settingsBg').classList.remove('open'); });
+    $('settingsReset').addEventListener('click', () => {
+      ui = Object.assign({}, UI_DEFAULT);
+      storeSet(UI_KEY, JSON.stringify(ui));
+      applyUi();
+      renderSettings();
     });
 
     // ===== 이벤트 =====
@@ -703,7 +1005,13 @@
       e.target.value = digits ? won(digits) : '';
     });
 
+    // 메모 추가: ＋ 버튼 또는 키보드 완료(Enter)
+    $('memoAddBtn').addEventListener('click', addMemo);
+    $('memoNew').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addMemo(); } });
+
     // ===== 초기화 =====
+    if (IS_TEST) { $('testBadge').hidden = false; document.title = '가계부 TEST'; }
+    applyUi();
     $('date').value = todayStr();
     updateDateText();
     renderAmountChips();
@@ -720,14 +1028,13 @@
       // 비밀키가 없으면 저장 불가 안내
       $('save').disabled = true;
       showMsg('비밀키가 없어요. 주소 뒤에 ?key=비밀키 를 붙여서 한 번 열어 주세요.', 'err');
-      $('cards').replaceChildren(el('div', 'muted', '비밀키 필요'));
-      $('recent').replaceChildren(el('div', 'muted', '비밀키 필요'));
+      ['cards', 'recent', 'memoList'].forEach((id) => $(id).replaceChildren(el('div', 'muted', '비밀키 필요')));
     } else {
-      loadSummary(); // 입력 화면은 바로 쓰고, 요약은 뒤에서 불러옴
+      loadSummary(); // 입력 화면은 바로 쓰고, 요약·메모는 뒤에서 불러옴
     }
 
     /**
-     * 주소 파라미터로 입력칸 미리 채우기 (v2.0.0)
+     * 주소 파라미터로 입력칸 미리 채우기
      * 예: ?amount=12000&note=롯데리아&pay=생카&content=외식&date=2026-11-27
      * - 버튼에 없는 값은 일회성 버튼으로 표시
      */
