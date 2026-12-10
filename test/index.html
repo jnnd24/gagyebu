@@ -2,7 +2,12 @@
 <html lang="ko">
 <head>
   <!--
-    가계부 입력 - GitHub Pages 화면 (v2.2.1). 저장은 Apps Script(doPost)가 처리
+    가계부 입력 - GitHub Pages 화면 (v2.3.0). 저장은 Apps Script(doPost)가 처리
+    v2.3.0 변경 (다크 테마)
+    - ⚙️ 화면 설정 맨 위에 테마 [라이트 | 다크] (폰마다 저장, 처음엔 라이트)
+    - 다크 색은 아이폰 다크 모드 시스템 색 그대로 (배경 #000, 카드 #1C1C1E, 파랑 #0A84FF 등)
+    - '기본값으로 되돌리기'는 크기·간격만 되돌리고 테마는 그대로
+    - 화면 구성·크기는 그대로, 색만 바뀜
     v2.2.1 변경 (중복 저장 방지)
     - 저장마다 고유 번호(clientId)를 같이 보냄 → 같은 번호는 서버가 다시 저장하지 않음
     - 앱 열 때 보관함 내역의 번호를 최근 내역 요청에 같이 보내 확인 → 이미 저장된 건 조용히 뺌
@@ -30,14 +35,48 @@
   <link rel="apple-touch-icon" href="/gagyebu/icon-180.png">
   <link rel="icon" href="/gagyebu/icon-192.png">
   <link rel="manifest" href="/gagyebu/manifest.webmanifest">
+  <!-- 테마 (v2.3.0): 화면 그리기 전에 먼저 적용해서 열 때 흰 화면이 번쩍이지 않게 -->
+  <script>
+    (function () {
+      try {
+        var p = location.pathname.indexOf('/test/') !== -1 ? 'test_' : '';
+        if (localStorage.getItem(p + 'gagyebu_theme') === 'dark') {
+          document.documentElement.setAttribute('data-theme', 'dark');
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#000000');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <style>
     :root {
+      color-scheme: light;
       --bg: #f5f6f8; --card: #ffffff; --text: #1d1d1f; --sub: #6e6e73;
       --line: #e3e4e8; --accent: #2f6fed; --accent-weak: #e8efff;
       --ok-bg: #e6f6ec; --ok: #1f7a45; --err-bg: #fdecea; --err: #c5221f;
       --warn-bg: #fff6e0; --warn: #8a5a00; --track: #eceef2;
+      /* v2.3.0: 테마마다 달라지는 나머지 색 */
+      --field: #ffffff;             /* 입력칸·버튼 바탕 */
+      --dash: #b8bcc6;              /* 일회성 버튼 점선, 메모 동그라미 */
+      --bar-bg: rgba(245, 246, 248, 0.96); /* 아래 저장 바 */
+      --overlay: rgba(0, 0, 0, .25);       /* 설정 열 때 뒤 화면 */
+      --seg-bg: #eeeef0; --seg-on: #ffffff; /* 테마 선택 버튼 */
       /* ⚙️ 화면 설정으로 바뀌는 값 */
       --zoom: 1; --input-h: 40px; --chip-h: 34px; --gap: 8px;
+    }
+    /* 다크 테마: 아이폰 다크 모드 시스템 색
+       배경 systemBackground #000 / 카드 secondarySystemBackground #1C1C1E / 입력칸 tertiarySystemBackground #2C2C2E
+       글자 label #FFF / 보조 글자 secondaryLabel #98989F / 구분선 opaqueSeparator #38383A
+       파랑 systemBlue #0A84FF / 초록 systemGreen #30D158 / 빨강 systemRed #FF453A / 주황 systemOrange #FF9F0A */
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #000000; --card: #1c1c1e; --text: #ffffff; --sub: #98989f;
+      /* 연한 바탕색(…-weak, …-bg)은 시스템 색 20%를 검정 위에 섞은 불투명 색 (뒤 글자가 비치지 않게) */
+      --line: #38383a; --accent: #0a84ff; --accent-weak: #021a33;
+      --ok-bg: #0a2a12; --ok: #30d158; --err-bg: #330e0c; --err: #ff453a;
+      --warn-bg: #332002; --warn: #ff9f0a; --track: #3a3a3c;
+      --field: #2c2c2e; --dash: #636366;
+      --bar-bg: rgba(0, 0, 0, 0.96); --overlay: rgba(0, 0, 0, .5);
+      --seg-bg: #2c2c2e; --seg-on: #636366;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
@@ -72,7 +111,7 @@
     input {
       width: 100%; font-size: 16px; padding: 0 10px; height: var(--input-h);
       border: 1px solid var(--line); border-radius: 9px;
-      background: #fff; color: var(--text); -webkit-appearance: none; appearance: none;
+      background: var(--field); color: var(--text); -webkit-appearance: none; appearance: none;
     }
     input:focus { outline: none; border-color: var(--accent); }
 
@@ -84,7 +123,7 @@
     .chips { display: flex; flex-wrap: nowrap; gap: 5px; overflow: hidden; flex: 1; min-width: 0; }
     .chip {
       flex: none; display: inline-flex; align-items: center; justify-content: center;
-      height: var(--chip-h); padding: 0 11px; border: 1px solid var(--line); background: #fff; color: var(--text);
+      height: var(--chip-h); padding: 0 11px; border: 1px solid var(--line); background: var(--field); color: var(--text);
       border-radius: 999px; font-size: 14px; white-space: nowrap; font-family: inherit;
     }
     .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -96,7 +135,7 @@
     /* ✏️ 직접 입력 버튼: 폭 고정 */
     .chip.pen, .chips.fit .chip.pen { flex: none; width: var(--chip-h); padding: 0; font-size: 14px; }
     /* 일회성 버튼: 지난번 직접 입력한 값 */
-    .chip.temp { border-style: dashed; border-color: #b8bcc6; }
+    .chip.temp { border-style: dashed; border-color: var(--dash); }
     .chip.temp.on { border-color: #fff; }
     /* ✏️ 누르면 열리는 직접 입력칸 */
     .direct { display: none; margin-top: 6px; }
@@ -115,7 +154,7 @@
     ul.memo { list-style: none; margin: 0; padding: 0; }
     ul.memo li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
     ul.memo li:first-child { border-top: 0; }
-    .circle { flex: none; width: 20px; height: 20px; border: 2px solid #b8bcc6; border-radius: 50%; background: #fff; padding: 0; }
+    .circle { flex: none; width: 20px; height: 20px; border: 2px solid var(--dash); border-radius: 50%; background: var(--field); padding: 0; }
     /* 되돌리기: 일정 시간 뒤부터 점점 흐려짐 (메모 줄, 저장 완료 메시지 공통) */
     .fading { opacity: 0 !important; transition: opacity 2s linear; }
     .memo-text { flex: 1; min-width: 0; word-break: break-all; }
@@ -124,7 +163,7 @@
     ul.memo li.busy { opacity: .5; }
     ul.memo li input { height: 34px; }
     .memo-undo {
-      flex: none; font-size: 12px; color: var(--accent); background: #fff;
+      flex: none; font-size: 12px; color: var(--accent); background: var(--field);
       border: 1px solid var(--accent); border-radius: 6px; padding: 3px 7px; font-family: inherit;
     }
     .memo-more { display: block; width: 100%; border: 0; background: none; color: var(--accent); font-size: 13px; padding: 6px 0 0; font-family: inherit; }
@@ -135,7 +174,7 @@
     .queue .btns { display: flex; gap: 8px; }
     .queue button {
       flex: 1; font-size: 15px; padding: 10px; border-radius: 10px;
-      border: 1px solid var(--warn); background: #fff; color: var(--warn);
+      border: 1px solid var(--warn); background: var(--field); color: var(--warn);
     }
     .queue button.primary { background: var(--warn); color: #fff; }
 
@@ -147,7 +186,7 @@
     .meter-num { color: var(--sub); }
     .meter-num.done { color: var(--ok); font-weight: 600; }
     .track { position: relative; height: 8px; background: var(--track); border-radius: 99px; margin-top: 6px; overflow: hidden; }
-    .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; }
+    .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--card); }
     .fill { height: 100%; background: var(--accent); border-radius: 99px; transition: width .4s; }
     .fill.done { background: var(--ok); }
     .meter-sub { font-size: 12px; color: var(--sub); margin-top: 4px; }
@@ -166,7 +205,7 @@
     .bar {
       position: fixed; left: 0; right: 0; bottom: 0;
       padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
-      background: rgba(245, 246, 248, 0.96);
+      background: var(--bar-bg);
     }
     .msg {
       display: none; max-width: 480px; margin: 0 auto 8px;
@@ -177,7 +216,7 @@
     .msg.err { display: flex; background: var(--err-bg); color: var(--err); }
     .msg .undo {
       flex: none; font-size: 14px; font-weight: 600; padding: 8px 10px; border-radius: 8px;
-      border: 1px solid var(--ok); background: #fff; color: var(--ok);
+      border: 1px solid var(--ok); background: var(--field); color: var(--ok);
     }
     .save {
       display: block; width: 100%; max-width: 480px; margin: 0 auto;
@@ -187,7 +226,7 @@
     .save:disabled { opacity: 0.5; }
 
     /* ⚙️ 화면 설정 패널 */
-    .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.25); display: none; z-index: 10; }
+    .sheet-bg { position: fixed; inset: 0; background: var(--overlay); display: none; z-index: 10; }
     .sheet-bg.open { display: block; }
     .sheet {
       position: absolute; left: 0; right: 0; bottom: 0; max-width: 480px; margin: 0 auto;
@@ -199,8 +238,15 @@
     .set-row .set-head { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; }
     .set-row .set-head span { color: var(--accent); font-weight: 600; }
     .set-row input[type=range] { width: 100%; height: auto; padding: 0; border: 0; -webkit-appearance: auto; appearance: auto; }
-    .sheet .reset { width: 100%; height: 44px; margin-top: 6px; border: 1px solid var(--line); background: #fff; border-radius: 10px; font-size: 15px; font-family: inherit; color: var(--text); }
+    .sheet .reset { width: 100%; height: 44px; margin-top: 6px; border: 1px solid var(--line); background: var(--field); border-radius: 10px; font-size: 15px; font-family: inherit; color: var(--text); }
     .sheet .hint { font-size: 12px; color: var(--sub); margin-top: 8px; }
+    /* 테마 선택: 아이폰 분할 버튼(Segmented Control) 모양 */
+    .seg { display: flex; gap: 2px; padding: 2px; background: var(--seg-bg); border-radius: 9px; }
+    .seg button {
+      flex: 1; height: 32px; border: 0; border-radius: 7px; background: transparent;
+      color: var(--text); font-size: 14px; font-family: inherit;
+    }
+    .seg button.on { background: var(--seg-on); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
   </style>
 </head>
 <body>
@@ -283,6 +329,13 @@
   <div class="sheet-bg" id="settingsBg">
     <div class="sheet" id="settingsSheet">
       <h2>화면 설정 <button type="button" id="settingsClose" aria-label="닫기">✕</button></h2>
+      <div class="set-row">
+        <div class="set-head"><div>테마</div></div>
+        <div class="seg" id="themeSeg">
+          <button type="button" data-theme="light">라이트</button>
+          <button type="button" data-theme="dark">다크</button>
+        </div>
+      </div>
       <div id="settingsRows"></div>
       <button type="button" class="reset" id="settingsReset">기본값으로 되돌리기</button>
       <div class="hint">이 폰에만 저장돼요. 마음에 드는 값을 알려주시면 기본값으로 바꿔 드려요.</div>
@@ -318,6 +371,7 @@
     const UI_KEY = P + 'gagyebu_ui';              // ⚙️ 화면 설정 값
     const INFLIGHT_KEY = P + 'gagyebu_inflight';  // 보내는 중인 저장 (v2.2.0)
     const PENDING_UNDO_KEY = P + 'gagyebu_pending_undo'; // 아직 처리 안 끝난 되돌리기 번호 (v2.2.1)
+    const THEME_KEY = P + 'gagyebu_theme';        // 테마 'light' | 'dark' (v2.3.0, 없으면 라이트)
     const SAVE_TIMEOUT_MS = 20000; // 이 시간 안에 응답이 없으면 신호 문제로 보고 보관
     const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -1095,12 +1149,29 @@
     $('settingsBtn').addEventListener('click', () => { renderSettings(); $('settingsBg').classList.add('open'); });
     $('settingsClose').addEventListener('click', () => $('settingsBg').classList.remove('open'));
     $('settingsBg').addEventListener('click', (e) => { if (e.target === $('settingsBg')) $('settingsBg').classList.remove('open'); });
+    // 기본값으로 되돌리기: 크기·간격만 (테마는 그대로)
     $('settingsReset').addEventListener('click', () => {
       ui = Object.assign({}, UI_DEFAULT);
       storeSet(UI_KEY, JSON.stringify(ui));
       applyUi();
       renderSettings();
     });
+
+    // ===== 테마 (v2.3.0) =====
+    // 화면 맨 위 <head>의 작은 스크립트가 열 때 먼저 적용하고, 여기서는 바꿀 때만 처리
+    function applyTheme(theme) {
+      const dark = theme === 'dark';
+      if (dark) document.documentElement.setAttribute('data-theme', 'dark');
+      else document.documentElement.removeAttribute('data-theme');
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', dark ? '#000000' : '#f5f6f8');
+      document.querySelectorAll('#themeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.theme === (dark ? 'dark' : 'light')));
+    }
+    applyTheme(storeGet(THEME_KEY) === 'dark' ? 'dark' : 'light');
+    document.querySelectorAll('#themeSeg button').forEach((b) => b.addEventListener('click', () => {
+      storeSet(THEME_KEY, b.dataset.theme);
+      applyTheme(b.dataset.theme);
+    }));
 
     // ===== 이벤트 =====
 
