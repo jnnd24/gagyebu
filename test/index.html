@@ -7,7 +7,7 @@
     - ⚙️ 화면 설정 맨 위에 테마 [라이트 | 다크] (폰마다 저장, 처음엔 라이트)
     - 다크 색은 아이폰 다크 모드 시스템 색 그대로 (배경 #000, 카드 #1C1C1E 등)
     - 다크 강조색: 기본은 차분한 플래티넘(#BDBFC7), 설정의 색상·진하기·밝기 막대로 폰마다 조절 (라이트는 파랑 그대로)
-    - '기본값으로 되돌리기'는 크기·간격만 되돌리고 테마는 그대로
+    - '기본값으로 되돌리기'는 크기·간격·다크 강조색을 되돌리고 라이트/다크 선택은 그대로
     - 화면 구성·크기는 그대로, 색만 바뀜
     v2.2.1 변경 (중복 저장 방지)
     - 저장마다 고유 번호(clientId)를 같이 보냄 → 같은 번호는 서버가 다시 저장하지 않음
@@ -1177,12 +1177,16 @@
     $('settingsBtn').addEventListener('click', () => { renderSettings(); $('settingsBg').classList.add('open'); });
     $('settingsClose').addEventListener('click', () => $('settingsBg').classList.remove('open'));
     $('settingsBg').addEventListener('click', (e) => { if (e.target === $('settingsBg')) $('settingsBg').classList.remove('open'); });
-    // 기본값으로 되돌리기: 크기·간격만 (테마는 그대로)
+    // 기본값으로 되돌리기: 크기·간격 + 다크 강조색 (라이트/다크 선택은 그대로)
     $('settingsReset').addEventListener('click', () => {
       ui = Object.assign({}, UI_DEFAULT);
       storeSet(UI_KEY, JSON.stringify(ui));
       applyUi();
       renderSettings();
+      accent = null;
+      saveAccent();
+      applyAccent();
+      renderAccent();
     });
 
     // ===== 테마 (v2.3.0) =====
